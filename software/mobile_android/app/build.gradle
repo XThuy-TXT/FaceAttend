@@ -1,0 +1,21 @@
+plugins { id "com.android.application" }
+
+android {
+    namespace "vn.faceattend.app"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "vn.faceattend.app"
+        minSdk 24          // Android 7.0 trở lên
+        targetSdk 34
+        versionCode 3
+        versionName "1.2"
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    // Giao diện dùng chung với bản web ở software/mobile, không chép ra hai nơi.
+    sourceSets.main.assets.srcDirs = [file("../../mobile")]
+    androidResources { ignoreAssetsPattern "!tests:!sw.js:!manifest.json" }
+}

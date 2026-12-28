@@ -1,0 +1,32 @@
+# Dữ liệu riêng tư: CSDL có ảnh và mẫu khuôn mặt, khóa ký, video demo
+software/server/data/
+*.db
+*.db-*
+*.sqlite*
+secret.key
+*.pem
+*.jks
+*.keystore
+.env
+.env.*
+demo-video/
+*.mp4
+*.webm
+
+# Môi trường và tệp tạm
+.venv/
+.pipcache/
+.tmp/
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+setup_log.txt
+submission/
+.pio/
+
+# IDE, hệ điều hành
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
