@@ -72,7 +72,7 @@ Bộ giả lập gửi **đúng** định dạng firmware (cùng thư viện att
 ### Biên dịch (27/12/2026)
 | Firmware | Bo mạch | Bộ công cụ | Kết quả |
 |---|---|---|---|
-| `firmware/station/sketch.ino` (có phím B và mở cửa từ xa) | ESP32 Dev Module | arduino-esp32 3.3.13 | Biên dịch được, 984 942 byte (75% bộ nhớ chương trình) |
+| `firmware/station/sketch.ino` (có phím B, mở cửa từ xa và cánh cửa servo) | ESP32 Dev Module | arduino-esp32 3.3.13 | Biên dịch được, 985 142 byte (75% bộ nhớ chương trình) |
 | `FaceAttendCam.ino` | AI Thinker ESP32-CAM | arduino-esp32 3.3.13 | Biên dịch được, 1 182 673 byte (37%) |
 | `FaceAttendCam.ino` | AI Thinker ESP32-CAM | arduino-esp32 2.0.17 | Biên dịch được, 1 017 317 byte (32%) |
 

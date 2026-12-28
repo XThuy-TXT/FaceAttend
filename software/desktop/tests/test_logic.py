@@ -165,3 +165,15 @@ def test_camera_stop_releases_in_reader_thread(monkeypatch):
     assert c.start()                          # bật lại phải chờ lần trước nhả xong
     assert caps[0].released_by not in (None, threading.main_thread())
     c.stop()
+
+
+def test_refused_and_keep_last_result():
+    from faceattend_desktop.logic import attendance_refused, keep_last_result
+    rep = {"recognized": True, "employee": {"id": 1}, "attendance": {"recorded": False, "duplicate": True}}
+    assert attendance_refused(rep) and not attendance_refused({"recognized": True})
+    assert not attendance_refused({"attendance": {"recorded": True}})
+    last = {"id": 1, "until": 10.0}
+    assert keep_last_result(last, rep, "AUTO", 5) and keep_last_result(last, {"recognized": False}, "AUTO", 5)
+    assert not keep_last_result(last, rep, "OUT", 5) and not keep_last_result(last, rep, "AUTO", 10)
+    assert not keep_last_result(last, {**rep, "employee": {"id": 2}}, "AUTO", 5)
+    assert not keep_last_result(None, rep, "AUTO", 5)

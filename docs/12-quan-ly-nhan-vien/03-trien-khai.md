@@ -2,17 +2,17 @@
 
 ## Nâng cấp từ bản 1
 1. Chép mã mới đè lên thư mục cũ (giữ nguyên `server/data/`).
-2. Chạy `run_server.bat`. Lần đầu server tự động: thêm cột/bảng mới vào CSDL cũ, tạo `admin/admin123`, tạo tài khoản `<mã NV>/123456` cho mọi nhân viên, tạo 3 ca mặc định và 2 khu vực mẫu (*Cửa chính* = `station-01`, *Phòng server* = `station-02`).
+2. Chạy `run_server.bat`. Lần đầu server tự động: thêm cột/bảng mới vào CSDL cũ, tạo `admin/admin123`, tạo tài khoản `<mã NV>/123456` cho mọi nhân viên, tạo 3 ca mặc định và 1 khu vực là *Cửa chính* = `station-01`. Muốn có cửa khác thì thêm ở Website → *Ra vào & RFID*.
 3. `run_server.bat` chạy lại `seed_demo.py` (an toàn khi chạy nhiều lần). Script này bổ sung lương, thẻ RFID, PIN `1234`, ca và 2 đơn nghỉ mẫu cho 5 nhân viên demo.
 
-| Nhân viên | Thẻ Wokwi | Ca | Vai trò | Vào Phòng server |
-|---|---|---|---|---|
-| NV001 Nguyễn Văn An | Xanh dương 01:02:03:04 | Hành chính | Trưởng phòng Kỹ thuật | Có |
-| NV002 Trần Thị Bình | Xanh lá 11:22:33:44 | Hành chính | Trưởng phòng Nhân sự | Không |
-| NV003 Lê Hoàng Cường | Vàng 55:66:77:88 | Ca sáng | Nhân viên | Có |
-| NV004 Phạm Minh Dũng | Móc khoá C0:FF:EE:99 | Ca chiều | Nhân viên | Không |
-| NV005 Võ Thị Hà | (chưa có thẻ) | Hành chính | Nhân viên | Không |
-| (không ai) | Đỏ AA:BB:CC:DD | | | thẻ lạ ⇒ bị từ chối |
+| Nhân viên | Thẻ Wokwi | Ca | Vai trò |
+|---|---|---|---|
+| NV001 Nguyễn Văn An | Xanh dương 01:02:03:04 | Hành chính | Trưởng phòng Kỹ thuật |
+| NV002 Trần Thị Bình | Xanh lá 11:22:33:44 | Hành chính | Trưởng phòng Nhân sự |
+| NV003 Lê Hoàng Cường | Vàng 55:66:77:88 | Ca sáng | Nhân viên |
+| NV004 Phạm Minh Dũng | Móc khoá C0:FF:EE:99 | Ca chiều | Nhân viên |
+| NV005 Võ Thị Hà | (chưa có thẻ) | Hành chính | Nhân viên |
+| (không ai) | Đỏ AA:BB:CC:DD | | thẻ lạ ⇒ bị từ chối |
 
 ## Biến môi trường mới
 | Biến | Mặc định | Ý nghĩa |
@@ -35,7 +35,6 @@
 1. `run_server.bat`
 2. Mở `http://127.0.0.1:8000/web/sim/station.html` (hoặc bấm "Trạm RFID ảo ↗" ở thanh bên Web), hoặc chạy `open_station_sim.bat`.
 3. Bấm thẻ (hoặc phím `b g y r n k`), bấm phím trên bàn phím ảo, gạt *Cửa* để thử báo động.
-4. Muốn thử Phòng server: đăng ký khuôn mặt cho NV001 trên Web, bấm **Bật webcam** ở trạm ảo, bấm `A` để sang `station-02`, đặt thẻ xanh dương, nhập `1234#`. Phải đang trong giờ ca 08:00–17:00 (±30 phút).
 
 ## Chạy trạm trên Wokwi
 1. Vào https://wokwi.com → *New project* → *ESP32*.

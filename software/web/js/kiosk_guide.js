@@ -119,6 +119,22 @@
         tone: "warn",
       };
     }
+    if (att.reason === "already_checked_in") {
+      return {
+        stageClass: "state-align",
+        hudText: `Chưa ghi: bạn đã vào ca rồi, muốn về hãy chọn "Kết thúc ca"`,
+        activeStep: "done",
+        tone: "warn",
+      };
+    }
+    if (att.reason === "not_checked_in") {
+      return {
+        stageClass: "state-align",
+        hudText: `Chưa ghi: bạn chưa vào ca, hãy chọn "Vào ca" trước`,
+        activeStep: "done",
+        tone: "warn",
+      };
+    }
     if (att.reason === "in_cooldown_20m") {
       return {
         stageClass: "state-ok",
@@ -143,5 +159,13 @@
     };
   }
 
-  return { stepState, guideStateFromResponse };
+  /* Vừa ghi công xong, camera quét tiếp cùng người đó: giữ thông báo đã ghi thay vì đè bằng "khoá chống trùng".
+     last = { id, until }. Người khác, hoặc đã bấm chọn loại chấm công, thì luôn hiện kết quả mới. */
+  function keepLastResult(last, res, kind, now) {
+    if (!last || now >= last.until || kind !== "AUTO") return false;
+    if (!res || !res.recognized) return true;
+    return !!(res.employee && res.employee.id === last.id && res.attendance && res.attendance.duplicate);
+  }
+
+  return { stepState, guideStateFromResponse, keepLastResult };
 });

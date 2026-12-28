@@ -92,7 +92,8 @@ def test_ack_must_match_station_and_follow_claim(client, clock):
 def test_one_command_per_station_at_a_time(client, clock):
     assert client.post("/api/access/open", json={"zone_id": 1}).status_code == 202
     assert client.post("/api/access/open", json={"zone_id": 1}).status_code == 409
-    assert client.post("/api/access/open", json={"zone_id": 2}).status_code == 202
+    other = client.post("/api/zones", json={"name": "Kho", "device_id": "station-02"}).json()["id"]
+    assert client.post("/api/access/open", json={"zone_id": other}).status_code == 202
 
 
 def test_bad_zone(client):

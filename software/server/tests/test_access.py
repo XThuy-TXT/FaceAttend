@@ -30,14 +30,24 @@ def env():
     iot = IoTPublisher()
     clock = Clock(datetime(2026, 12, 14, 8, 2))
     acc = AccessService(db, hr, att, iot, clock=clock)
-    acc.ensure_default_zones()  # station-01 cửa chính (ai cũng vào), station-02 phòng server (PIN + mặt + ca)
-    db.q("INSERT INTO zone_permissions(zone_id, employee_id) VALUES (2, 1)")
+    acc.ensure_default_zones()  # chỉ có cửa chính station-01 (ai cũng vào)
+    # khu vực hạn chế do quản trị viên tự thêm: PIN + khuôn mặt + trong giờ ca, chỉ NV1 được vào
+    acc.save_zone({"name": "Kho", "device_id": "station-02", "camera_id": "esp32cam-01", "require_face": 1,
+                   "require_pin": 1, "only_in_shift": 1, "employee_ids": [1]})
     return db, acc, iot, clock
 
 
 def test_ascii_line():
     assert ascii_line("Nguyễn Văn Đức") == "Nguyen Van Duc"
     assert len(ascii_line("x" * 40)) == 21
+
+
+def test_default_zone_is_main_door_only():
+    db = Database(":memory:")
+    acc = AccessService(db, None, None, IoTPublisher())
+    acc.ensure_default_zones()
+    acc.ensure_default_zones()  # bật lại server không tạo thêm cửa
+    assert [(z["name"], z["device_id"]) for z in acc.list_zones()] == [("Cửa chính", "station-01")]
 
 
 def test_entrance_grants_and_records_attendance(env):
@@ -65,7 +75,7 @@ def test_unbound_station(env):
 
 def test_restricted_zone_permission(env):
     _, acc, _, _ = env
-    r = acc.scan("station-02", "11:22:33:44")  # NV2 không có quyền phòng server
+    r = acc.scan("station-02", "11:22:33:44")  # NV2 không có quyền vào kho
     assert r["decision"] == "DENIED" and "quyền" in r["reason"]
 
 
@@ -78,7 +88,7 @@ def test_restricted_zone_needs_pin_then_face(env):
     acc.note_face(1, "esp32cam-01")
     r = acc.scan("station-02", "01:02:03:04", pin="1234")
     assert r["decision"] == "GRANTED" and r["method"] == "RFID+PIN+FACE"
-    assert r["attendance"] is None  # phòng server không phải cửa chấm công
+    assert r["attendance"] is None  # kho không phải cửa chấm công
     clock.t += 30  # khuôn mặt cũ hơn 20 giây không còn giá trị
     assert acc.scan("station-02", "01:02:03:04", pin="1234")["decision"] == "NEED_FACE"
 
@@ -114,9 +124,9 @@ def test_door_forced_vs_after_unlock(env):
 
 def test_zone_crud(env):
     _, acc, _, _ = env
-    z = acc.save_zone({"name": "Kho", "device_id": "station-03", "employee_ids": [1, 2]})
+    z = acc.save_zone({"name": "Phòng họp", "device_id": "station-03", "employee_ids": [1, 2]})
     assert sorted(z["employee_ids"]) == [1, 2]
-    z = acc.save_zone({"name": "Kho", "device_id": "station-03", "employee_ids": [2]}, z["id"])
+    z = acc.save_zone({"name": "Phòng họp", "device_id": "station-03", "employee_ids": [2]}, z["id"])
     assert z["employee_ids"] == [2]
     acc.delete_zone(z["id"])
     assert acc.get_zone(z["id"]) is None

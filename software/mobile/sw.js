@@ -1,5 +1,5 @@
 /* Service worker: giữ giao diện để mở được khi mạng chập chờn. KHÔNG giữ /api/ để số liệu luôn mới. */
-const CACHE = "faceattend-m-3";
+const CACHE = "faceattend-m-4";
 const SHELL = ["./", "css/app.css", "js/logic.js", "js/app.js", "manifest.json", "icon-192.png"];
 
 self.addEventListener("install", (e) => {

@@ -81,7 +81,7 @@ Client gửi `Authorization: Bearer` sau khi đăng nhập, 401 trước khi đ�
 | Biên dịch lần 1 | **Lỗi**: `'IDLE' conflicts with a previous declaration` (Keypad.h có enum KeyState IDLE) và `'bool alarm' redeclared` (unistd.h có hàm alarm) | – |
 | Sửa: đổi tên trạng thái thành `ST_IDLE…`, biến `alarmOn`; thêm test ST-12 chặn các tên này | Biên dịch đạt, `WiFi OK`, `MQTT OK` | – |
 | Thẻ xanh dương ở station-01 | OLED `MO CUA`, `Xin chao NV001` (không lộ họ tên), relay đóng 5 s | 12:17:08 Cửa chính – Mở cửa |
-| Phím A → station-02, thẻ xanh dương, PIN 1234 # | `NEED_PIN` → nhập PIN → bridge chụp webcam → không nhận ra mặt → `DENIED` | 12:17:52 Chờ PIN, 12:18:11 Chờ khuôn mặt |
+| Phím A → station-02 (đã bỏ từ 28/12/2026), thẻ xanh dương, PIN 1234 # | `NEED_PIN` → nhập PIN → bridge chụp webcam → không nhận ra mặt → `DENIED` | 12:17:52 Chờ PIN, 12:18:11 Chờ khuôn mặt |
 | Gạt công tắc cửa khi chưa quẹt | LED đỏ, OLED `!!! CANH BAO !!!`, còi | 12:18:22 Cửa bị cạy |
 
 Lưu ý khi thử: phím trên bàn phím Wokwi cần **giữ chuột khoảng nửa giây**; bấm quá nhanh thì thư viện Keypad không kịp nhận.

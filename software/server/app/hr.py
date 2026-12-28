@@ -261,6 +261,51 @@ class HRService:
             out.append(row)
         return out
 
+    def calendar(self, emp_id: int, month: str, now: datetime | None = None) -> list[dict]:
+        """Lịch tháng của một người: mỗi ngày có các ca và tình trạng chấm công từng ca.
+        state của ca: ON_TIME | LATE | MISSING (đã tới giờ mà chưa chấm vào ca) | UPCOMING (chưa tới giờ)."""
+        now = now or datetime.now()
+        try:
+            d1, d2 = month_range(month)
+        except ValueError:
+            raise HRError(422, "Tháng phải có dạng YYYY-MM") from None
+        emp = self.db.get_employee(emp_id)
+        joined = (emp.get("hire_date") or emp["created_at"])[:10]
+        shifts = {r["id"]: self._shift_dict(r) for r in self.db.rows("SELECT * FROM shifts")}
+        records: dict[str, dict] = {}
+        for r in reversed(self.db.list_attendance(d1.isoformat(), d2.isoformat(), emp_id, limit=100000)):  # cũ trước
+            s = records.setdefault(r["day"], {}).setdefault(r["shift_id"], {"in": None, "out": None})
+            if r["kind"] == "OUT":
+                s.update(out=r["ts"], minutes_early=r["minutes_off"] if r["status"] == "EARLY_LEAVE" else 0)
+            elif not s["in"]:
+                s.update({"in": r["ts"]}, minutes_late=r["minutes_off"] if r["status"] == "LATE" else 0,
+                         state="LATE" if r["status"] == "LATE" else "ON_TIME")
+        out = []
+        for n in range(d2.day):
+            d = d1 + timedelta(days=n)
+            day, done = d.isoformat(), records.get(d.isoformat(), {})
+            override = bool(self.db.row("SELECT 1 FROM shift_overrides WHERE employee_id=? AND day=?", (emp_id, day)))
+            weekend = d.weekday() >= 5 and not override
+            leave = None if weekend else self.leave_on(emp_id, day)
+            planned = self.shifts_for(emp_id, day)
+            ids = {s["id"] for s in planned}
+            # Ngày nghỉ, hoặc ngày cũ chấm theo ca khác ca đang gán: chỉ hiện ca đã chấm, không báo thiếu.
+            if weekend or leave or day < joined or set(done) - ids:
+                planned = [s for s in planned if s["id"] in done]
+            planned += [shifts.get(i) or {"id": i, "name": "Ca đã xoá", "start": 0, "end": 0, "start_str": "", "end_str": "",
+                                          "overnight": False} for i in done if i not in ids]
+            items = []
+            for s in sorted(planned, key=lambda x: x["start"]):
+                late = now >= shift_bounds(d, s["start"], s["end"])[0]
+                item = {"name": s["name"], "start": s["start_str"], "end": s["end_str"], "overnight": s["overnight"],
+                        "in": None, "out": None, "minutes_late": 0, "minutes_early": 0,
+                        "state": "MISSING" if late else "UPCOMING"}
+                item.update(done.get(s["id"], {}))
+                items.append(item)
+            out.append({"day": day, "weekend": weekend, "leave": leave["type"] if leave else None,
+                        "override": override, "shifts": items})
+        return out
+
     # ================= nghỉ phép =================
     def leave_on(self, emp_id: int, day: str) -> dict | None:
         return self.db.row("SELECT * FROM leave_requests WHERE employee_id=? AND status='APPROVED' "

@@ -75,8 +75,7 @@ Mạch Wokwi của hệ thống sử dụng **2 màn hình LCD 20×4 I2C siêu n
 |---|---|---|
 | **Phím `D` (Keypad)** | Bấm phím `D` | Quẹt luân phiên 3 thẻ RFID mẫu (`01:02:03:04` → `11:22:33:44` → `AA:BB:CC:DD`) |
 | **Đầu đọc MFRC522** | Click vào bảng xanh `MFRC522` khi đang chạy → chọn/nhập UID thẻ | Quẹt thẻ có UID tùy ý |
-| **Phím `0–9`, `*`, `#`** | Bấm khi trạm yêu cầu nhập PIN (`station-02`) | Nhập PIN (`*` để xóa, `#` để gửi) |
-| **Phím `A`** | Bấm phím `A` | Chuyển trạm giữa `station-01` (Cửa chính chấm công) ↔ `station-02` (Phòng server PIN + Face) |
+| **Phím `0–9`, `*`, `#`** | Bấm khi trạm yêu cầu nhập PIN | Nhập PIN (`*` để xóa, `#` để gửi). Cửa chính mặc định không hỏi PIN |
 | **Phím `B`** | Bấm phím `B` | Đổi loại chấm công: `TU DONG` → `VAO CA` → `KET THUC CA` (hiện ở dòng 2 của LCD #1) |
 | **Phím `C`** | Bấm phím `C` | Nháy đèn Flash & ra lệnh cho cầu nối chụp 1 ảnh từ webcam chấm công qua AI |
 | **Cảm biến `PIR`** | Click vào cảm biến tròn trắng → bấm **Simulate motion** | Tự kích hoạt chụp Camera AI như khi có người tiến lại |
@@ -140,7 +139,7 @@ cd /home/phamquocviet/Downloads/FaceAttend/software/desktop
    - **Quản trị viên chỉnh giờ:** giờ bắt đầu/kết thúc của ca sửa ở mục **Ca làm việc**; giờ đã chấm của nhân viên sửa bằng nút **Sửa giờ** ở **Bảng chấm công** (hệ thống tính lại trạng thái muộn, giữ giờ gốc và tên người sửa).
 3. **Chống chấm nhầm & Chấm ra (`OUT`)**:
    - **Web Kiosk / Desktop delay quét**: **3 giây** giữa các lượt.
-   - **20 phút đầu tiên** sau khi chấm `IN`: mọi lượt quét lại bị bỏ qua (`in_cooldown_20m`), không ghi nhầm thành ra ca.
+   - **20 phút đầu tiên** sau khi chấm `IN`: ở chế độ **Tự động**, mọi lượt quét lại bị bỏ qua (`in_cooldown_20m`), không ghi nhầm thành ra ca. Chọn rõ **Kết thúc ca** thì vẫn ghi được ngay, với trạng thái `Về sớm` nếu chưa hết ca.
    - Từ phút 21 đến trước khi kết thúc ca: báo đang trong ca (`too_early_out`) nếu để **Tự động**. Muốn **về sớm** thì chọn **Kết thúc ca**: hệ thống ghi lượt ra với trạng thái `Về sớm` (`EARLY_LEAVE`) và số phút về sớm vào Bảng chấm công. Ghi xong, lựa chọn tự trở về Tự động.
    - Sau khi hết giờ ca (trong vòng **180 phút**): cho phép chấm **`OUT`** (`Kết thúc ca`), và **chỉ nhận đúng 1 lần `OUT`** cho mỗi ca (`already_checked_out` nếu quét tiếp).
 
@@ -167,21 +166,19 @@ cd /home/phamquocviet/Downloads/FaceAttend/software/desktop
 3. **Thử người thật chấm công**: Đưa mặt thật vào giữa khung oval → giữ yên ở Bước 1 → xoay nhẹ đầu theo mũi tên xanh ở Bước 2:
    - **Trên Web Kiosk**: Khung chuyển **xanh lá**, hiện tên + trạng thái `VÀO — Đúng giờ` (hoặc `Đi muộn X phút`), sau đó đếm ngược **3 giây** cho lượt tiếp theo.
    - **Quan sát sang Wokwi**: **LCD #1** hiển thị tức thì `OK <MãNV> [FACE]`, tên ca, `VAO HH:MM Dung gio`, `Mo cua 5s - Moi vao`; **LCD #2** tăng `OK:+1`, `NGUON:FACE`, `CUA:MO`; **Relay bật & LED xanh lá sáng 5 giây**!
-4. **Thử chống chấm nhầm trong 20 phút**: Sau 3 giây Kiosk quét lại mặt bạn lần 2 → Hệ thống báo *"Đã chấm vào ca — bỏ qua quét lặp 20 phút"*, **LCD #1** hiện `DA CHAM VAO CA / Khoa trung ...p`, **không tạo bản ghi `OUT` nhầm** trong Bảng chấm công.
+4. **Thử chống chấm nhầm trong 20 phút**: Để **Tự động**, Kiosk quét lại mặt bạn sau 3 giây. Trong 20 giây đầu màn hình vẫn giữ thông báo đã ghi công, sau đó hệ thống báo *"Đã chấm vào ca — bỏ qua quét lặp 20 phút"*, **LCD #1** hiện `DA CHAM VAO CA / Khoa trung ...p`, **không tạo bản ghi `OUT` nhầm** trong Bảng chấm công.
 
 ### Luồng mở cửa từ xa bằng Desktop
 1. Server, cầu nối và Wokwi đang chạy. Mở Desktop, đăng nhập quản trị, vào tab **Thiết bị**; `station-01` phải hiện *Đang kết nối* (chậm nhất 15 giây).
 2. Chọn `station-01` → **Mở cửa từ xa** → **Yes**.
 3. **Quan sát sang Wokwi**: LCD #1 hiện `MO CUA TU XA`, relay bật 5 giây. Desktop báo *đã mở cửa*, tab *Ra vào (RFID)* có dòng `REMOTE`.
-- Mạch Wokwi đóng vai một trạm mỗi lúc: muốn mở `station-02` thì bấm phím `A` trên Wokwi để chuyển trạm trước.
 
 ### Luồng 3: Quẹt thẻ RFID, Ngoài giờ ca & Bảo mật cửa trên Wokwi
 1. **Ngoài giờ ca**: Chuẩn bị 1 nhân viên (VD `NV002`, thẻ `11:22:33:44`) đang gắn ca không nằm trong giờ hiện tại. Trên Wokwi bấm **`D`** tới thẻ `11:22:33:44`:
    - **LCD #1** báo `NV002 [RFID] / NGOAI GIO CA / Khong cham duoc`, còi báo lỗi, cửa **KHÔNG** mở.
 2. **Thẻ hợp lệ trong ca**: Dùng thẻ nhân viên đang trong ca → **LCD #1** báo `Xin chao NV...` + `VAO HH:MM` + số ngày phép, **Relay mở cửa 5s**.
 3. **Thẻ lạ không hợp lệ**: Quẹt thẻ `AA:BB:CC:DD` → **LCD #1** báo `THE KHONG HOP LE`, **LCD #2** tăng `TU CHOI`. Quẹt sai 3 lần liên tiếp phát cảnh báo `access_alert`.
-4. **Phòng Server (`station-02`)**: Bấm phím **`A`** chuyển sang `station-02` → quẹt thẻ nhân viên đã có PIN & mặt → trạm hỏi PIN (`1234#`) → cầu nối tự chụp webcam xác thực khuôn mặt (`face-check`) → mở cửa (không ghi đè chấm công cửa chính).
-5. **Cảnh báo cạy cửa**: Đảm bảo `CUA:DONG`, gạt công tắc `door1` sang mở → **LCD #1** chớp `! CANH BAO AN NINH !`, còi hú 3 hồi, LED đỏ nháy và mục **Kiểm soát ra vào** trên Web ghi nhận dòng **`Cửa bị cạy` (`FORCED`)**.
+4. **Cảnh báo cạy cửa**: Đảm bảo `CUA:DONG`, gạt công tắc `door1` sang mở → **LCD #1** chớp `! CANH BAO AN NINH !`, còi hú 3 hồi, LED đỏ nháy và mục **Kiểm soát ra vào** trên Web ghi nhận dòng **`Cửa bị cạy` (`FORCED`)**.
 
 ### Luồng 4: Bảng chấm công tự ghi Vắng không phép & Nghỉ có phép thủ công
 1. Mở mục **Bảng chấm công & Nghỉ có phép**, bấm **Tháng này** (hoặc **7 ngày qua**):

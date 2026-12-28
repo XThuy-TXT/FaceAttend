@@ -71,15 +71,15 @@ def test_station_scan_door_and_logs(client):
     logs = client.get("/api/access/logs").json()
     assert [x["result"] for x in logs][:2] == ["FORCED", "GRANTED"]
     zones = client.get("/api/zones").json()
-    assert [z["name"] for z in zones] == ["Cửa chính", "Phòng server"]
+    assert [z["name"] for z in zones] == ["Cửa chính"]
 
 
 def test_face_check_feeds_access(client, jpeg_factory):
     mk(client, "NV1", "An", rfid_uid="01:02:03:04")
     client.post("/api/employees/1/faces", files={"image": ("f.jpg", jpeg_factory((0, 0, 255)), "image/jpeg")})
     client.put("/api/employees/1/pin", json={"pin": "1234"})
-    client.put("/api/zones/2", json={"name": "Phòng server", "device_id": "station-02", "camera_id": "esp32cam-01",
-                                     "require_face": 1, "require_pin": 1, "employee_ids": [1]})
+    client.post("/api/zones", json={"name": "Kho", "device_id": "station-02", "camera_id": "esp32cam-01",
+                                    "require_face": 1, "require_pin": 1, "employee_ids": [1]})
     scan = {"device_id": "station-02", "uid": "01:02:03:04", "pin": "1234"}
     assert client.post("/api/access/scan", json=scan, headers=KEY).json()["decision"] == "NEED_FACE"
     r = client.post("/api/devices/esp32cam-01/face-check", content=jpeg_factory((0, 0, 255)), headers=KEY).json()
@@ -121,7 +121,7 @@ def test_face_checkin_unlock_is_not_reported_as_forced(client, jpeg_factory):
     assert evt["decision"] == "GRANTED" and evt["unlock_ms"] == 5000  # server có ra lệnh mở cửa
     t["now"] += 3
     assert open_door() is False
-    assert open_door("station-02") is True  # chấm công không mở phòng server
+    assert open_door("station-02") is True  # chấm công chỉ mở cửa chính
     granted = [x for x in client.get("/api/access/logs").json() if x["result"] == "GRANTED"]
     assert [(x["zone"], x["code"], x["method"]) for x in granted] == [("Cửa chính", "NV1", "FACE")]
 

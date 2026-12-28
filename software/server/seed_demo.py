@@ -54,11 +54,6 @@ def main(days: int = 10):
 
     acc = AccessService(db, hr, None, IoTPublisher())
     acc.ensure_default_zones()
-    server = [z for z in acc.list_zones() if z["device_id"] == "station-02"]
-    if server and not server[0]["employee_ids"]:
-        z = server[0]
-        z["employee_ids"] = [ids["NV001"], ids["NV003"]]
-        acc.save_zone(z, z["id"])
 
     if not hr.list_leaves():
         d = date.today()

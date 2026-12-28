@@ -17,7 +17,11 @@
     {"type": "wokwi-buzzer", "id": "bz1", "top": 250, "left": 260, "attrs": {"volume": "0.6"}},
     {"type": "wokwi-led", "id": "ledAlarm", "top": 260, "left": 380, "attrs": {"color": "red", "label": "BAO DONG"}},
     {"type": "wokwi-resistor", "id": "rAlarm", "top": 330, "left": 370, "attrs": {"value": "220"}},
-    {"type": "wokwi-slide-switch", "id": "door1", "top": 150, "left": -170, "attrs": {}}
+    {"type": "wokwi-slide-switch", "id": "door1", "top": 150, "left": -170, "attrs": {}},
+    {"type": "wokwi-servo", "id": "doorServo", "top": 360, "left": 270, "attrs": {"horn": "single", "hornColor": "#ff8c00"}},
+    {"type": "wokwi-text", "id": "txtDoor", "top": 490, "left": 290, "attrs": {"text": "CANH CUA (servo)"}},
+    {"type": "wokwi-text", "id": "txtLock", "top": 128, "left": 270, "attrs": {"text": "KHOA CUA (relay)"}},
+    {"type": "wokwi-text", "id": "txtSensor", "top": 128, "left": -190, "attrs": {"text": "CAM BIEN CUA"}}
   ],
   "connections": [
     ["lcdMain:VCC", "esp:5V", "red", ["h-24", "v166", "h312", "v480"]],
@@ -34,7 +38,7 @@
     ["rfid1:SCK", "esp:18", "gold", []],
     ["rfid1:MOSI", "esp:23", "orange", []],
     ["rfid1:MISO", "esp:19", "green", []],
-    ["rfid1:RST", "esp:4", "violet", []],
+    ["rfid1:RST", "esp:3V3", "violet", []],
     ["pir1:VCC", "esp:5V", "red", []],
     ["pir1:GND", "esp:GND.2", "black", []],
     ["pir1:OUT", "esp:35", "#06b6d4", []],
@@ -53,6 +57,9 @@
     ["ledAlarm:A", "esp:2", "red", []],
     ["ledAlarm:C", "rAlarm:1", "black", []],
     ["rAlarm:2", "esp:GND.1", "black", []],
+    ["doorServo:PWM", "esp:4", "orange", ["h-40"]],
+    ["doorServo:V+", "esp:5V", "red", ["h-50", "*", "v40"]],
+    ["doorServo:GND", "esp:GND.1", "black", ["h-60"]],
     ["door1:1", "esp:GND.1", "black", []],
     ["door1:2", "esp:34", "gray", []],
     ["door1:3", "esp:3V3", "red", []],

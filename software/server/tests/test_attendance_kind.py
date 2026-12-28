@@ -149,7 +149,8 @@ def test_adjust_api_and_overview(client):
 def test_early_leave_is_recorded_when_chosen(svc):
     db, hr, att, e, night = svc
     att.record(e, D(14, 8), kind="IN")
-    assert att.record(e, D(14, 8, 5), kind="OUT")["reason"] == "in_cooldown_20m"
+    assert att.record(e, D(14, 8, 5))["reason"] == "in_cooldown_20m"
+    assert att.record(e, D(14, 8, 5), kind="IN")["reason"] == "in_cooldown_20m"
     acc = AccessService(db, hr, att, IoTPublisher(), clock=lambda: D(14, 15).timestamp())
     acc.ensure_default_zones()
     r = acc.scan("station-01", "01:02:03:04", kind="OUT")
@@ -160,6 +161,14 @@ def test_early_leave_is_recorded_when_chosen(svc):
     att.record(night, D(14, 21, 50), kind="IN")
     r = att.record(night, D(15, 5), kind="OUT")
     assert r["status"] == "EARLY_LEAVE" and r["minutes_off"] == 60 and r["day"] == "2026-12-14"
+
+
+def test_chosen_out_is_not_blocked_by_20_minute_lock(svc):
+    _, _, att, e, _ = svc
+    att.record(e, D(14, 8), kind="IN")
+    assert att.record(e, D(14, 8, 5))["reason"] == "in_cooldown_20m"   # Tự động vẫn bị khoá
+    r = att.record(e, D(14, 8, 7), kind="OUT")
+    assert r["recorded"] and r["kind"] == "OUT" and r["status"] == "EARLY_LEAVE" and r["minutes_off"] == 533
 
 
 def test_overview_shows_and_filters_early_leave(client):

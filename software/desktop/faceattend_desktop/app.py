@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import threading
+import time
 import tkinter as tk
 from datetime import date, timedelta
 from tkinter import filedialog, messagebox, ttk
@@ -19,13 +20,14 @@ from .camera import Camera
 from .client import ApiClient, ApiError
 from .faces import FaceDialog
 from .logic import OUTDATED_MSG, device_row, open_result, server_outdated
-from .logic import (COLORS, KIND_CHOICES, KIND_VI, STATUS_VI, Throttle, access_row, draw_face_guide_pil, employee_row, format_result,
-                    live_scan, login_error, scale_to_fit, validate_employee)
+from .logic import (COLORS, KIND_CHOICES, KIND_VI, STATUS_VI, Throttle, access_row, attendance_refused, draw_face_guide_pil,
+                    employee_row, format_result, keep_last_result, live_scan, login_error, scale_to_fit, validate_employee)
 
 BRAND = "#0f172a"
 ACCENT = "#0f766e"
 ALIGN_WAIT = 0.4        # chờ trước khi kiểm tra lại vị trí khuôn mặt
 RESULT_WAIT = 3.0       # giữ kết quả trên màn hình trước khi quét lượt sau
+KEEP_RESULT = 20.0      # giữ thông báo đã ghi công khi camera quét lặp cùng người
 
 
 def run_bg(root, fn, on_ok, on_err=None):
@@ -165,6 +167,10 @@ class App(tk.Tk):
         self.video_lbl.pack(fill="both", expand=True)
         ttk.Label(kbar, text="Loại chấm công:").pack(side="left", padx=(0, 8))
         self.kiosk_kind = tk.StringVar(value="AUTO")
+        # Bản sao để luồng nền đọc được ngay trước khi gửi (biến Tk chỉ nên đọc ở luồng giao diện)
+        self.kind_now = self.kind_sent = "AUTO"
+        self.kiosk_kind.trace_add("write", lambda *_: setattr(self, "kind_now", self.kiosk_kind.get()))
+        self.last_done = None  # lượt vừa ghi công: {"id", "until", "guide"}
         for text, value in KIND_CHOICES:
             ttk.Radiobutton(kbar, text=text, value=value, variable=self.kiosk_kind).pack(side="left", padx=(0, 14))
         self.btn_cam = ttk.Button(bar, text="Bật camera", style="Accent.TButton", command=self.toggle_cam)
@@ -185,6 +191,7 @@ class App(tk.Tk):
 
     def toggle_cam(self):
         self.cam_epoch += 1
+        self.last_done = None
         if self.cam_on:
             self.cam.stop()
             self.cam_on = False
@@ -211,18 +218,20 @@ class App(tk.Tk):
             self.guide_lbl.config(text=text, fg=color)
         self.after(0, show)
 
-    def _run_recognize_cycle(self, use_liveness: bool, kind: str = "AUTO"):
+    def _run_recognize_cycle(self, use_liveness: bool):
         epoch = self.cam_epoch
         if not use_liveness:
             jpg = self.cam.jpeg()
             if not jpg:
                 return None
-            return self.api.recognize(jpg, require_liveness=False, kind=kind)
+            self.kind_sent = self.kind_now
+            return self.api.recognize(jpg, require_liveness=False, kind=self.kind_sent)
         scan = live_scan(self.api, self.cam, lambda: epoch == self.cam_epoch,
                          lambda text, color, state: self._guide(epoch, text, color, state))
         if scan is None:
             return None
-        return self.api.recognize(scan[0], challenge_id=scan[1], require_liveness=True, kind=kind)
+        self.kind_sent = self.kind_now  # đọc sau khi quay đầu xong, để bấm nút giữa lượt quét vẫn có tác dụng
+        return self.api.recognize(scan[0], challenge_id=scan[1], require_liveness=True, kind=self.kind_sent)
 
     def _tick(self):
         try:
@@ -243,9 +252,9 @@ class App(tk.Tk):
                 self.video_lbl.config(image=self._photo, text="")
                 if self.kiosk_on.get() and self.throttle.ready():
                     self.throttle.start()
-                    use_live, kind = self.liveness_on.get(), self.kiosk_kind.get()
+                    use_live = self.liveness_on.get()
                     epoch = self.cam_epoch
-                    run_bg(self, lambda: self._run_recognize_cycle(use_live, kind),
+                    run_bg(self, lambda: self._run_recognize_cycle(use_live),
                            lambda res: self._on_recognized(res, epoch), lambda e: self._on_scan_error(e, epoch))
 
     def _on_recognized(self, res, epoch):
@@ -265,7 +274,13 @@ class App(tk.Tk):
 
     def _show_result(self, res, err=None):
         text, tone = (err, "err") if err else format_result(res)
-        if res and res.get("recognized"):
+        if not err and keep_last_result(self.last_done, res, self.kind_sent, time.monotonic()):
+            recognized = bool(res and res.get("recognized"))
+            self.guide_state = "ok" if recognized else "align"
+            self.guide_lbl.config(text=self.last_done["guide"] if recognized else text,
+                                  fg="#6ee7b7" if recognized else "#fcd34d")
+            return
+        if res and res.get("recognized") and not attendance_refused(res):
             self.guide_state = "ok"
             self.guide_lbl.config(text=f"Hợp lệ: {res['employee']['name']}", fg="#6ee7b7")
         elif res and res.get("reason") in ("spoof_suspected", "liveness_failed"):
@@ -277,7 +292,10 @@ class App(tk.Tk):
         bg = {"ok": "#ecfdf5", "warn": "#fffbeb", "err": "#fef2f2", "info": "#eff6ff"}[tone]
         self.result_lbl.config(text=text, fg=COLORS[tone], bg=bg)
         if res and (res.get("attendance") or {}).get("recorded"):
-            self.kiosk_kind.set("AUTO")  # để người chấm sau không bị ghi nhầm về sớm
+            self.last_done = {"id": res["employee"]["id"], "until": time.monotonic() + KEEP_RESULT,
+                              "guide": f"Hợp lệ: {res['employee']['name']}"}
+            if self.kind_now == self.kind_sent:  # vừa bấm nút khác trong lúc chờ server thì giữ lựa chọn mới
+                self.kiosk_kind.set("AUTO")  # để người chấm sau không bị ghi nhầm về sớm
         if res and res.get("recognized") and not (res.get("attendance") or {}).get("duplicate"):
             self.log.insert(0, text)
             self.load_attendance()

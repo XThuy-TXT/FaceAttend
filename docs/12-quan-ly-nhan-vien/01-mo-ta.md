@@ -39,10 +39,9 @@ Tài khoản tạo tự động: `admin / admin123` ở lần chạy đầu; m�
 
 ## Kịch bản sử dụng chính
 1. **Sáng đi làm:** Nhân viên quẹt thẻ ở *Cửa chính*. OLED hiện "Xin chao …, VAO 07:58 Dung gio, Phep con: 12 ngay". Relay mở khoá 5 giây và server ghi chấm công.
-2. **Vào phòng server:** quẹt thẻ, nhập PIN, nhìn camera. Chỉ người có tên trong danh sách được vào, và chỉ trong giờ ca ±30 phút.
-3. **Xin nghỉ:** Nhân viên mở App, chọn "Phép năm 2 ngày", gửi. Trưởng phòng thấy số đơn chờ trên App và bấm Duyệt. Lịch ca của nhân viên hiện "Nghỉ: Phép năm", và hai ngày đó không bị tính vắng.
-4. **Cuối tháng:** Quản trị mở *Bảng lương*, kiểm tra, xuất CSV gửi kế toán. Nhân viên xem phiếu lương của mình trên App.
-5. **Sự cố:** Cửa bị mở khi chưa ai quẹt thẻ. Server ghi `FORCED`, đèn đỏ và còi ở trạm bật, ThingsBoard nhận cảnh báo `door_forced`.
+2. **Xin nghỉ:** Nhân viên mở App, chọn "Phép năm 2 ngày", gửi. Trưởng phòng thấy số đơn chờ trên App và bấm Duyệt. Lịch ca của nhân viên hiện "Nghỉ: Phép năm", và hai ngày đó không bị tính vắng.
+3. **Cuối tháng:** Quản trị mở *Bảng lương*, kiểm tra, xuất CSV gửi kế toán. Nhân viên xem phiếu lương của mình trên App.
+4. **Sự cố:** Cửa bị mở khi chưa ai quẹt thẻ. Server ghi `FORCED`, đèn đỏ và còi ở trạm bật, ThingsBoard nhận cảnh báo `door_forced`.
 
 ## Ngoài phạm vi (ghi rõ để người sau không hiểu nhầm)
 - Bảng lương **minh hoạ cho đề tài**: chưa trừ BHXH/BHYT/BHTN, thuế TNCN, chưa có tăng ca. Công thức ở tài liệu thiết kế, sửa trong `server/app/hr.py`.

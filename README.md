@@ -128,8 +128,7 @@ Sử dụng bộ script có sẵn trong [`scripts/win/`](scripts/win/):
 |---|---|---|
 | **Phím `D`** | Bấm trên Keypad 4×4 | Quẹt luân phiên 3 thẻ RFID mẫu (`01:02:03:04` → `11:22:33:44` → `AA:BB:CC:DD`) |
 | **Đầu đọc MFRC522** | Click chọn/nhập UID | Quẹt thẻ RFID với UID tùy ý |
-| **Phím `A`** | Bấm trên Keypad 4×4 | Chuyển trạm `station-01` (Cửa chính) ↔ `station-02` (Phòng server PIN + Face) |
-| **Phím `0–9`, `*`, `#`** | Bấm trên Keypad 4×4 | Nhập mã PIN (`*` xóa, `#` gửi) |
+| **Phím `0–9`, `*`, `#`** | Bấm trên Keypad 4×4 | Nhập mã PIN khi cửa có yêu cầu (`*` xóa, `#` gửi). Cửa chính mặc định không hỏi PIN |
 | **Phím `C` / Cảm biến `PIR`** | Bấm `C` hoặc *Simulate motion* | Kích hoạt đèn Flash & chụp ảnh webcam chấm công qua AI |
 | **Công tắc `door1`** | Gạt mở khi Relay đang đóng | Mô phỏng cạy cửa trái phép (hú còi, nháy LED đỏ, ghi log `FORCED`) |
 

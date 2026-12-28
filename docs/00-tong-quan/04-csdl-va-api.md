@@ -61,7 +61,7 @@ Xoá nhân viên sẽ xoá dây chuyền (`ON DELETE CASCADE`) toàn bộ mẫu 
 | Method | Đường dẫn | Mô tả |
 |---|---|---|
 | POST | `/api/auth/login` · `/api/auth/change-password` | Đăng nhập (trả token 12 giờ) · đổi mật khẩu |
-| GET | `/api/me` · `/api/me/attendance` · `/api/me/monthly` · `/api/me/schedule` · `/api/me/payslip` | Dữ liệu của chính người đăng nhập |
+| GET | `/api/me` · `/api/me/attendance` · `/api/me/monthly` · `/api/me/schedule` · `/api/me/calendar?month=` · `/api/me/payslip` | Dữ liệu của chính người đăng nhập |
 | GET/POST | `/api/me/leaves` · POST `/api/me/leaves/{id}/cancel` | Đơn nghỉ của tôi |
 | GET | `/api/leaves?status=` · POST `/api/leaves/{id}/decide` | Duyệt nghỉ phép (trưởng phòng/quản trị) |
 | GET/POST/PUT/DELETE | `/api/shifts` · PUT `/api/schedule/override` · GET `/api/schedule` | Ca làm việc, đổi ca, lịch tuần |

@@ -1155,6 +1155,10 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
     def my_schedule(day_from: Optional[str] = None, days: int = 7, user: dict = Depends(current_user)):
         return hr.schedule(day_from or date.today().isoformat(), min(days, 31), [my_id(user)])[0]["days"]
 
+    @app.get("/api/me/calendar")
+    def my_calendar(month: Optional[str] = None, user: dict = Depends(current_user)):
+        return hr.calendar(my_id(user), month or date.today().strftime("%Y-%m"))
+
     @app.get("/api/me/leaves")
     def my_leaves(user: dict = Depends(current_user)):
         return {"balance": hr.balance(my_id(user)), "items": hr.list_leaves(employee_id=my_id(user))}

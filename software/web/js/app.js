@@ -582,6 +582,9 @@ $("#rep-dept").onchange = renderReport;
 
 /* ---------- kiosk webcam + hướng dẫn & chống giả mạo ---------- */
 let kioskStream = null, kioskTimer = null, busy = false, kioskEpoch = 0;
+let kioskLast = null;  // lượt vừa ghi công: { id, until, guide }
+const KEEP_RESULT_MS = 20000;
+const kioskKind = () => document.querySelector('input[name="kiosk-kind"]:checked').value;
 const TURN_MS = 3500, TURN_INTERVAL_MS = 200, ALIGN_WAIT_MS = 400;
 const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
 
@@ -672,7 +675,6 @@ async function kioskTick() {
   try {
     const useLiveness = $("#kiosk-liveness") ? $("#kiosk-liveness").checked : true;
     const rec = $("#kiosk-record").checked;
-    const kind = document.querySelector('input[name="kiosk-kind"]:checked').value;
     const fd = new FormData();
     if (useLiveness) {
       let hint = "";
@@ -687,8 +689,10 @@ async function kioskTick() {
       if (!kioskStream || myEpoch !== kioskEpoch) { busy = false; return; }
       if (!scan) {
         setKioskGuide({ stageClass: "state-align", hudText: "Bước 1/2: " + hint, activeStep: "align" }, "", 15);
-        $("#kiosk-result").className = "result warn";
-        $("#kiosk-result").textContent = hint;
+        if (!G.keepLastResult(kioskLast, null, kioskKind(), Date.now())) {
+          $("#kiosk-result").className = "result warn";
+          $("#kiosk-result").textContent = hint;
+        }
         busy = false;
         scheduleKiosk(ALIGN_WAIT_MS);
         return;
@@ -701,19 +705,27 @@ async function kioskTick() {
       setKioskGuide(G.stepState("ALIGNING"), "", 50);
       fd.append("image", await grab($("#kiosk-video")), "frame.jpg");
     }
+    const kind = kioskKind();  // đọc ngay trước khi gửi, để bấm nút lúc đang quay đầu vẫn có tác dụng
     const res = await api(`/recognize?device_id=web-kiosk&record=${rec}&require_liveness=${useLiveness}&kind=${kind}`, {
       method: "POST",
       body: fd,
     });
     if (myEpoch !== kioskEpoch) { busy = false; return; }
-    const g = G.guideStateFromResponse(res);
+    const keepLast = G.keepLastResult(kioskLast, res, kind, Date.now());
+    const g = keepLast && res.recognized ? kioskLast.guide : G.guideStateFromResponse(res);
     setKioskGuide(g, "", res.recognized ? 100 : 0);
-    const m = U.recognitionMessage(res);
-    $("#kiosk-result").className = "result " + m.tone;
-    $("#kiosk-result").textContent = m.text;
+    if (!keepLast) {
+      const m = U.recognitionMessage(res);
+      $("#kiosk-result").className = "result " + m.tone;
+      $("#kiosk-result").textContent = m.text;
+    }
     $("#kiosk-raw").textContent = JSON.stringify(res, null, 2);
     // Ghi xong thì về "Tự động", để người chấm sau không bị ghi nhầm về sớm
-    if (res.attendance && res.attendance.recorded) document.querySelector('input[name="kiosk-kind"][value="AUTO"]').checked = true;
+    if (res.attendance && res.attendance.recorded) {
+      kioskLast = { id: res.employee.id, until: Date.now() + KEEP_RESULT_MS, guide: g };
+      // Người dùng vừa bấm nút khác trong lúc chờ server thì giữ lựa chọn mới đó
+      if (kioskKind() === kind) document.querySelector('input[name="kiosk-kind"][value="AUTO"]').checked = true;
+    }
 
     if (res.recognized) {
       busy = false;
@@ -733,6 +745,7 @@ async function kioskTick() {
 }
 function stopKiosk() {
   kioskEpoch++;
+  kioskLast = null;
   clearTimeout(kioskTimer); kioskTimer = null;
   if (kioskStream) kioskStream.getTracks().forEach((t) => t.stop()); kioskStream = null;
   $("#btn-kiosk").textContent = "Bật camera";

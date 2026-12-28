@@ -90,10 +90,11 @@ quẹt thẻ ─► trạm có gắn khu vực? ─không─► DENIED "Tram chu
 ## Phần cứng trạm (mô phỏng)
 | Linh kiện | Giao tiếp | Chân ESP32 | Ghi chú |
 |---|---|---|---|
-| RC522 (MFRC522) | SPI | SS 5, SCK 18, MOSI 23, MISO 19, RST 4, nguồn **3,3 V** | RC522 không chịu 5 V |
+| RC522 (MFRC522) | SPI | SS 5, SCK 18, MOSI 23, MISO 19, RST nối 3,3 V, nguồn **3,3 V** | RC522 không chịu 5 V |
 | OLED SSD1306 128×64 | I2C 0x3C | SDA 21, SCL 22 | 21 ký tự × 5 dòng; server gửi chữ không dấu (`ascii_line`) |
 | Bàn phím 4×4 | ma trận | hàng 13, 14, 27, 26 · cột 25, 33, 32, 15 | tránh GPIO12 (chân strapping điện áp flash) |
 | Relay khoá cửa | số | 16 | relay NO nối LED "KHOA MO" để thấy trạng thái |
+| Cánh cửa (servo) | PWM 50 Hz | 4 | mở khi khoá mở hoặc cửa bị cạy |
 | Còi | PWM `tone()` | 17 | |
 | Công tắc cửa (reed) | vào số | 34 | chân chỉ-vào, gạt lên 3,3 V / GND |
 | LED báo động | số | 2 | |

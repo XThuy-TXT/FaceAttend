@@ -71,20 +71,6 @@
     return u.origin;
   }
 
-  /* Gộp các lượt chấm của một nhân viên thành từng ngày, từng ca (mới nhất trước). */
-  function myDays(records) {
-    const map = {};
-    for (const r of records) {
-      const g = (map[r.day + "|" + r.shift_id] = map[r.day + "|" + r.shift_id] ||
-        { day: r.day, in: null, out: null, status: null, minutes_late: 0, minutes_early: 0, out_status: null });
-      if (r.kind === "IN") {
-        if (!g.in || r.ts < g.in) { g.in = r.ts; g.status = r.status; g.minutes_late = r.status === "LATE" ? r.minutes_off : 0; }
-      } else if (!g.out || r.ts > g.out) { g.out = r.ts; g.out_status = r.status; g.minutes_early = r.status === "EARLY_LEAVE" ? r.minutes_off : 0; }
-    }
-    return Object.values(map).map((g) => Object.assign(g, { status: g.status || g.out_status }))
-      .sort((a, b) => (b.day + (b.in || b.out)).localeCompare(a.day + (a.in || a.out)));
-  }
-
   /* "08:00 – 16:30 · về sớm 30 phút" */
   function timesText(r) {
     if (!r.in && !r.out) return "";
@@ -120,13 +106,31 @@
     return { label, tone, what: `${LEAVE_VI[l.type] || l.type}, ${l.days} ngày (${range})`, reason: l.reason || "", note: l.note || "" };
   }
 
-  /* Một ngày trong lịch ca. Nghỉ đã duyệt được ưu tiên; cuối tuần chỉ làm khi được đổi ca riêng. */
-  function scheduleView(d) {
-    const [y, m, n] = d.day.split("-").map(Number);
-    const title = ["Chủ nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"][new Date(Date.UTC(y, m - 1, n)).getUTCDay()] + " " + dm(d.day);
-    if (d.leave) return { title, label: "Nghỉ: " + (LEAVE_VI[d.leave] || d.leave), tone: "info", shift: "" };
-    if (d.weekend && !d.override) return { title, label: "Nghỉ cuối tuần", tone: "muted", shift: "" };
-    return { title, label: d.override ? "Đổi ca" : "Đi làm", tone: d.override ? "warn" : "ok", shift: d.shift };
+  const WEEKDAYS = ["Chủ nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"];
+  const weekday = (iso) => new Date(iso + "T00:00:00Z").getUTCDay();
+  const SHIFT_STATE = { ON_TIME: ["Đúng giờ", "ok"], LATE: ["Đi muộn", "warn"], MISSING: ["Chưa chấm công", "err"], UPCOMING: ["Chưa đến giờ", "muted"] };
+
+  /* Số ô trống trước ngày 1 khi tuần bắt đầu từ thứ Hai. */
+  const leadingBlanks = (iso) => (weekday(iso) + 6) % 7;
+
+  /* Một ngày trong lịch tháng -> nhãn trong ô (chips) và chi tiết khi bấm vào (items). */
+  function calendarDay(d) {
+    const off = d.leave ? { text: "Nghỉ phép", tone: "info", detail: "Nghỉ: " + (LEAVE_VI[d.leave] || d.leave) }
+      : d.weekend ? { text: "Nghỉ", tone: "muted", detail: "Nghỉ cuối tuần" } : null;
+    const items = d.shifts.map((s) => {
+      const [label, tone] = SHIFT_STATE[s.state] || ["Thiếu giờ vào ca", "err"], lines = [];
+      if (s.in || s.out) {
+        lines.push(["Vào ca", s.in ? s.in.slice(11, 16) + (s.minutes_late ? ` (muộn ${s.minutes_late} phút)` : "") : "Chưa có"]);
+        lines.push(["Kết thúc ca", s.out ? s.out.slice(11, 16) + (s.minutes_early ? ` (về sớm ${s.minutes_early} phút)` : "") : "Chưa có"]);
+      }
+      return { name: s.name, hours: s.start ? `${s.start} – ${s.end}${s.overnight ? " hôm sau" : ""}` : "", label, tone, lines };
+    });
+    const chips = items.map((i) => ({ text: i.name.replace(/^Ca\s+(.)/, (_, c) => c.toUpperCase()), tone: i.tone }));
+    if (off && !items.length) chips.push(off);
+    const [y, m, n] = d.day.split("-");
+    const title = `${WEEKDAYS[weekday(d.day)]} ${n}/${m}/${y}`;
+    return { title, off, items, chips, override: d.override,
+      aria: [title, ...items.map((i) => `${i.name} ${i.label}`), off && off.detail].filter(Boolean).join(", ") };
   }
 
   function formatMoney(n) {
@@ -154,5 +158,5 @@
     return new Date(Date.UTC(y, m - 1 + delta, 1)).toISOString().slice(0, 7);
   }
 
-  return { leaveView, scheduleView, formatMoney, payslipRows, shiftMonth, timeAgo, deviceView, doorCards, commandView, httpMessage, shiftDay, logView, normalizeServer, myDays, timesText };
+  return { leaveView, calendarDay, leadingBlanks, formatMoney, payslipRows, shiftMonth, timeAgo, deviceView, doorCards, commandView, httpMessage, shiftDay, logView, normalizeServer, timesText };
 });

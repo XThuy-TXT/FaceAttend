@@ -51,3 +51,22 @@ test("recognitionMessage hỗ trợ các mã lỗi Liveness", () => {
   assert.strictEqual(U.recognitionMessage({ recognized: false, reason: "challenge_required" }).tone, "warn");
   assert.strictEqual(U.recognitionMessage({ recognized: false, reason: "challenge_expired" }).tone, "warn");
 });
+
+test("lượt bị từ chối không được báo thành công", () => {
+  for (const reason of ["already_checked_in", "not_checked_in"]) {
+    const g = G.guideStateFromResponse({ recognized: true, employee: { name: "An" }, attendance: { recorded: false, reason } });
+    assert.strictEqual(g.tone, "warn");
+    assert.match(g.hudText, /^Chưa ghi/);
+  }
+});
+
+test("keepLastResult giữ thông báo đã ghi khi quét lặp cùng người", () => {
+  const last = { id: 1, until: 1000 };
+  const rep = { recognized: true, employee: { id: 1 }, attendance: { duplicate: true } };
+  assert.strictEqual(G.keepLastResult(last, rep, "AUTO", 500), true);
+  assert.strictEqual(G.keepLastResult(last, null, "AUTO", 500), true);
+  assert.strictEqual(G.keepLastResult(last, rep, "OUT", 500), false);
+  assert.strictEqual(G.keepLastResult(last, rep, "AUTO", 1000), false);
+  assert.strictEqual(G.keepLastResult(last, { ...rep, employee: { id: 2 } }, "AUTO", 500), false);
+  assert.strictEqual(G.keepLastResult(null, rep, "AUTO", 500), false);
+});

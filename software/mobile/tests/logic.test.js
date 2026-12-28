@@ -64,19 +64,8 @@ test("normalizeServer: thêm http và cổng 8000, https giữ nguyên, sai thì
   assert.equal(L.normalizeServer("a b"), null);
 });
 
-test("myDays: vào sớm nhất, ra muộn nhất, ngày mới trước", () => {
-  const r = (day, t, kind, status, m) => ({ day, ts: `${day}T${t}:00`, kind, status, minutes_off: m || 0, shift_id: 1 });
-  const d = L.myDays([r("2026-12-27", "08:15", "IN", "LATE", 15), r("2026-12-27", "17:01", "OUT", "NORMAL_OUT"), r("2026-12-28", "07:55", "IN", "ON_TIME")]);
-  assert.deepEqual(d.map((x) => x.day), ["2026-12-28", "2026-12-27"]);
-  assert.deepEqual([d[1].in.slice(11, 16), d[1].out.slice(11, 16), d[1].status, d[1].minutes_late], ["08:15", "17:01", "LATE", 15]);
-  assert.equal(d[0].out, null);
-});
-
-test("timesText và myDays: hiện số phút về sớm", () => {
-  const r = (t, kind, status, m) => ({ day: "2026-12-28", ts: `2026-12-28T${t}:00`, kind, status, minutes_off: m, shift_id: 1 });
-  const d = L.myDays([r("08:00", "IN", "ON_TIME", 0), r("16:30", "OUT", "EARLY_LEAVE", 30)])[0];
-  assert.equal(L.timesText(d), "08:00 – 16:30 · về sớm 30 phút");
-  assert.equal(d.status, "ON_TIME");
+test("timesText: hiện số phút về sớm", () => {
+  assert.equal(L.timesText({ in: "2026-12-28T08:00:00", out: "2026-12-28T16:30:00", minutes_early: 30 }), "08:00 – 16:30 · về sớm 30 phút");
   assert.equal(L.timesText({ in: null, out: null }), "");
 });
 
@@ -86,12 +75,24 @@ test("leaveView: một ngày, nhiều ngày và trạng thái", () => {
   assert.equal(L.leaveView({ ...l, type: "SICK", day_to: l.day_from, days: 1 }).what, "Nghỉ ốm, 1 ngày (28/12)");
 });
 
-test("scheduleView: nghỉ phép, cuối tuần, đổi ca", () => {
-  const d = { day: "2026-12-28", shift: "Hành chính 08:00–17:00", leave: null, weekend: false, override: false };
-  assert.deepEqual(L.scheduleView(d), { title: "Thứ Hai 28/12", label: "Đi làm", tone: "ok", shift: d.shift });
-  assert.equal(L.scheduleView({ ...d, leave: "ANNUAL" }).label, "Nghỉ: Phép năm");
-  assert.equal(L.scheduleView({ ...d, day: "2027-01-03", weekend: true }).label, "Nghỉ cuối tuần");
-  assert.equal(L.scheduleView({ ...d, day: "2027-01-03", weekend: true, override: true }).shift, d.shift);
+test("calendarDay: màu theo tình trạng, chi tiết giờ, ngày nghỉ", () => {
+  const s = { name: "Ca sáng", start: "06:00", end: "14:00", overnight: false, in: null, out: null, minutes_late: 0, minutes_early: 0, state: "UPCOMING" };
+  const day = (x, d) => L.calendarDay({ day: "2026-12-28", weekend: false, leave: null, override: false, shifts: [{ ...s, ...x }], ...d });
+  const up = day({});
+  assert.equal(up.title, "Thứ Hai 28/12/2026");
+  assert.deepEqual([up.chips, up.items[0].hours, up.items[0].lines], [[{ text: "Sáng", tone: "muted" }], "06:00 – 14:00", []]);
+  assert.equal(day({ state: "MISSING" }).chips[0].tone, "err");
+  assert.equal(day({ state: "ON_TIME", in: "2026-12-28T05:58:00" }).chips[0].tone, "ok");
+  const late = day({ state: "LATE", in: "2026-12-28T06:12:00", minutes_late: 12 });
+  assert.equal(late.chips[0].tone, "warn");
+  assert.deepEqual(late.items[0].lines, [["Vào ca", "06:12 (muộn 12 phút)"], ["Kết thúc ca", "Chưa có"]]);
+  assert.deepEqual([day({}, { leave: "ANNUAL", shifts: [] }).chips[0].text, day({}, { leave: "ANNUAL", shifts: [] }).off.detail], ["Nghỉ phép", "Nghỉ: Phép năm"]);
+  assert.equal(day({}, { weekend: true, shifts: [] }).off.detail, "Nghỉ cuối tuần");
+});
+
+test("leadingBlanks: tuần bắt đầu từ thứ Hai", () => {
+  assert.equal(L.leadingBlanks("2026-06-01"), 0); // thứ Hai
+  assert.equal(L.leadingBlanks("2026-11-01"), 6); // Chủ nhật
 });
 
 test("payslipRows: định dạng tiền, dòng cuối là thực lĩnh", () => {

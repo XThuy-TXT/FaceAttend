@@ -8,8 +8,9 @@
  *      - Cam bien chuyen dong PIR (GPIO35) hoac phim 'C' chup anh tu webcam may tinh
  *      - Dong goi header nhi phan 16 byte chuan att_codec ('FA', v1, CRC-16)
  *   4. Cum Kiem soat ra vao & Bao dong:
- *      - Dau doc the RFID MFRC522 (SPI CS=5, RST=4) + Ban phim 4x4 nhap PIN
+ *      - Dau doc the RFID MFRC522 (SPI CS=5, RST noi 3V3) + Ban phim 4x4 nhap PIN
  *      - Relay khoa cua (GPIO16) + Cong tac cua tu (GPIO34) + Coi (GPIO17) + LED bao dong (GPIO2)
+ *      - Servo canh cua (GPIO4): quay 90 do khi khoa mo hoac khi cong tac cua bao cua dang mo
  *
  * Ket noi MQTT hai chieu (dong bo ca Web Kiosk / Desktop lan RFID):
  *   python -u scripts/wokwi_bridge.py --topic faceattend-do81edp
@@ -26,14 +27,14 @@
 // ======= TOPIC_ID khop tham so --topic cua scripts/wokwi_bridge.py =======
 const char *TOPIC_ID  = "faceattend-do81edp";
 const char *MQTT_HOST = "broker.hivemq.com";
-const char *STATIONS[] = {"station-01", "station-02"};
+const char *STATION_ID = "station-01";  // cua chinh; lap them cua khac thi doi ID nay cho mach do
 const uint16_t CAM_DEVICE_ID = 2;
 
 // ---- so do chan ----
 #define PIN_SDA 21
 #define PIN_SCL 22
 #define PIN_RC522_SS 5
-#define PIN_RC522_RST 4
+#define PIN_SERVO 4   // canh cua; chan RST cua RC522 noi thang 3V3 de nhuong GPIO nay
 #define PIN_SCK 18
 #define PIN_MISO 19
 #define PIN_MOSI 23
@@ -63,7 +64,7 @@ byte rowPins[ROWS] = {PIN_ROW1, PIN_ROW2, PIN_ROW3, PIN_ROW4};
 byte colPins[COLS] = {PIN_COL1, PIN_COL2, PIN_COL3, PIN_COL4};
 
 Keypad keypad(makeKeymap(KEYS), rowPins, colPins, ROWS, COLS);
-MFRC522 rfid(PIN_RC522_SS, PIN_RC522_RST);
+MFRC522 rfid(PIN_RC522_SS, MFRC522::UNUSED_PIN);  // RST = 3V3, thu vien reset bang lenh
 LiquidCrystal_I2C lcdMain(0x27, 20, 4);    // LCD 1: Ket qua cham cong (Xanh duong)
 LiquidCrystal_I2C lcdStatus(0x26, 20, 4);  // LCD 2: Trang thai & Thong ke (Xanh la)
 WiFiClient wifiClient;
@@ -73,7 +74,6 @@ PubSubClient mqtt(wifiClient);
 enum UiState { ST_READY, ST_WAIT_REPLY, ST_PIN, ST_RESULT, ST_DOOR_ALARM };
 UiState uiState = ST_READY;
 
-int stationIdx = 0;  // 0 = station-01 (Cua chinh), 1 = station-02 (Phong server)
 String curUid = "";
 String pinBuf = "";
 unsigned long waitReplySince = 0;
@@ -87,6 +87,7 @@ unsigned long lastHb = 0;
 unsigned long lastMqttTry = 0;
 int lastDoor = -1;
 int lastPir = LOW;
+int doorAngle = -1;  // goc canh cua hien tai: 90 = dong (nam sat than servo), 0 = mo (vuong goc)
 
 unsigned long okCount = 0;
 unsigned long denyCount = 0;
@@ -127,7 +128,7 @@ void drawMain(const String &l0, const String &l1, const String &l2, const String
 }
 
 void drawStatus() {
-  String l0 = String("TRAM: ") + STATIONS[stationIdx];
+  String l0 = String("TRAM: ") + STATION_ID;
   String l1 = String("WIFI:") + (WiFi.status() == WL_CONNECTED ? "OK  " : "WAIT") +
               " MQTT:" + (mqtt.connected() ? "ON" : "--");
   String l2 = String("OK:") + okCount + "  TU CHOI:" + denyCount;
@@ -144,8 +145,8 @@ void drawReady() {
   drawMain(
     "SAN SANG CHAM CONG",
     String("[B] ") + KIND_NAMES[kindIdx],
-    stationIdx == 0 ? "Quet RFID / Bam C" : "Phong Server: PIN",
-    "[A]Tram [C]Cam [D]?"
+    "Quet the / Nhin cam",
+    "[C]Camera [D]The mau"
   );
   drawStatus();
 }
@@ -154,7 +155,7 @@ void drawReady() {
 void publishStatus() {
   if (!mqtt.connected()) return;
   String t = String("faceattend/") + TOPIC_ID + "/status";
-  String p = String("{\"online\":true,\"station\":\"") + STATIONS[stationIdx] +
+  String p = String("{\"online\":true,\"station\":\"") + STATION_ID +
              "\",\"door\":" + (digitalRead(PIN_DOOR) == HIGH ? 1 : 0) +
              ",\"relay\":" + (digitalRead(PIN_RELAY) == HIGH ? 1 : 0) + "}";
   mqtt.publish(t.c_str(), p.c_str());
@@ -164,8 +165,36 @@ void beep(int ms, int freq = 1800) {
   tone(PIN_BUZZER, freq, ms);
 }
 
+// ---- Canh cua (servo): mo khi khoa dang mo hoac cong tac cua bao cua mo (ke ca bi cay) ----
+// Dung thang LEDC kenh 6 (timer rieng) de khong dung chung tan so voi tone() cua coi.
+#define SERVO_LEDC_CH 6
+
+void servoBegin() {
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcAttachChannel(PIN_SERVO, 50, 16, SERVO_LEDC_CH);
+#else
+  ledcSetup(SERVO_LEDC_CH, 50, 16);
+  ledcAttachPin(PIN_SERVO, SERVO_LEDC_CH);
+#endif
+}
+
+void updateDoorServo() {
+  bool open = digitalRead(PIN_RELAY) == HIGH || digitalRead(PIN_DOOR) == HIGH;
+  int angle = open ? 0 : 90;
+  if (angle == doorAngle) return;
+  doorAngle = angle;
+  uint32_t us = 544 + (uint32_t)angle * (2400 - 544) / 180;  // do rong xung 544-2400 us
+  uint32_t duty = us * 65536UL / 20000;                      // chu ky 20 ms, 16 bit
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcWrite(PIN_SERVO, duty);
+#else
+  ledcWrite(SERVO_LEDC_CH, duty);
+#endif
+}
+
 void unlockDoor(unsigned long ms) {
   digitalWrite(PIN_RELAY, HIGH);
+  updateDoorServo();
   unlockUntil = millis() + ms;
   drawStatus();
 }
@@ -196,7 +225,7 @@ void publishScan(const String &uid, const String &pin = "") {
   doc["kind"] = KIND_CODES[kindIdx];
   String out;
   serializeJson(doc, out);
-  String t = String("faceattend/") + TOPIC_ID + "/station/" + STATIONS[stationIdx] + "/scan";
+  String t = String("faceattend/") + TOPIC_ID + "/station/" + STATION_ID + "/scan";
   mqtt.publish(t.c_str(), out.c_str());
   uiState = ST_WAIT_REPLY;
   waitReplySince = millis();
@@ -204,7 +233,7 @@ void publishScan(const String &uid, const String &pin = "") {
   drawMain(
     String("THE: ") + uid,
     "DANG KIEM TRA...",
-    String("Tram: ") + STATIONS[stationIdx],
+    String("Tram: ") + STATION_ID,
     "Cho phan hoi server"
   );
   drawStatus();
@@ -337,9 +366,9 @@ void handleMqttMessage(char *topic, byte *payload, unsigned int len) {
     return;
   }
 
-  // 3. Lenh mo cua tu xa (/station/<id>/cmd) tu Desktop / App, chi nhan lenh cua tram dang chon
+  // 3. Lenh mo cua tu xa (/station/<id>/cmd) tu Desktop / App, chi nhan lenh cua dung tram nay
   if (tp.endsWith("/cmd")) {
-    String stBase = String("faceattend/") + TOPIC_ID + "/station/" + STATIONS[stationIdx];
+    String stBase = String("faceattend/") + TOPIC_ID + "/station/" + STATION_ID;
     if (tp != stBase + "/cmd") return;
     // Chep ra String truoc khi publish: PubSubClient dung chung bo dem nhan va gui
     String cmdId = doc["id"] | "";
@@ -363,7 +392,7 @@ void handleMqttMessage(char *topic, byte *payload, unsigned int len) {
   }
 
   // 4. Phan hoi tu tram RFID (/station/<id>/reply)
-  String expected = String("faceattend/") + TOPIC_ID + "/station/" + STATIONS[stationIdx] + "/reply";
+  String expected = String("faceattend/") + TOPIC_ID + "/station/" + STATION_ID + "/reply";
   if (tp != expected) return;
 
   String dec = doc["decision"] | "ERROR";
@@ -400,13 +429,11 @@ void ensureMqtt() {
     String base = String("faceattend/") + TOPIC_ID;
     mqtt.subscribe((base + "/display").c_str(), 1);
     mqtt.subscribe((base + "/result").c_str(), 1);
-    mqtt.subscribe((base + "/station/" + STATIONS[0] + "/reply").c_str(), 1);
-    mqtt.subscribe((base + "/station/" + STATIONS[1] + "/reply").c_str(), 1);
-    mqtt.subscribe((base + "/station/" + STATIONS[0] + "/cmd").c_str(), 1);
-    mqtt.subscribe((base + "/station/" + STATIONS[1] + "/cmd").c_str(), 1);
+    mqtt.subscribe((base + "/station/" + STATION_ID + "/reply").c_str(), 1);
+    mqtt.subscribe((base + "/station/" + STATION_ID + "/cmd").c_str(), 1);
     publishStatus();
     Serial.printf("MQTT OK, topic %s/display & %s/station/%s\n",
-                  base.c_str(), base.c_str(), STATIONS[stationIdx]);
+                  base.c_str(), base.c_str(), STATION_ID);
     drawStatus();
   }
 }
@@ -419,6 +446,8 @@ void setup() {
   pinMode(PIN_ALARM_LED, OUTPUT); digitalWrite(PIN_ALARM_LED, LOW);
   pinMode(PIN_DOOR, INPUT);
   pinMode(PIN_PIR, INPUT);
+  servoBegin();
+  updateDoorServo();
 
   Wire.begin(PIN_SDA, PIN_SCL);
   lcdMain.init();   lcdMain.backlight();
@@ -450,6 +479,7 @@ void loop() {
 
   if (unlockUntil && now > unlockUntil) {
     digitalWrite(PIN_RELAY, LOW);
+    updateDoorServo();
     unlockUntil = 0;
     drawStatus();
     publishStatus();
@@ -481,10 +511,12 @@ void loop() {
   int door = digitalRead(PIN_DOOR);
   if (door != lastDoor) {
     lastDoor = door;
-    String t = String("faceattend/") + TOPIC_ID + "/station/" + STATIONS[stationIdx] + "/door";
+    String t = String("faceattend/") + TOPIC_ID + "/station/" + STATION_ID + "/door";
     mqtt.publish(t.c_str(), door ? "{\"open\":1}" : "{\"open\":0}");
     drawStatus();
   }
+
+  updateDoorServo();
 
   // ---- Doc the RFID that ----
   if (rfid.PICC_IsNewCardPresent() && rfid.PICC_ReadCardSerial()) {
@@ -517,11 +549,6 @@ void loop() {
       } else if (k == '#' && pinBuf.length() >= 4) {
         publishScan(curUid, pinBuf);
       }
-    } else if (k == 'A') {
-      stationIdx = 1 - stationIdx;
-      publishStatus();
-      beep(50, 1500);
-      drawReady();
     } else if (k == 'B') {
       kindIdx = (kindIdx + 1) % 3;
       beep(50, 1700);

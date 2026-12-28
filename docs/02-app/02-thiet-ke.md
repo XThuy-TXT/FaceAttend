@@ -35,8 +35,8 @@ sequenceDiagram
 | Chấm công | `GET /api/reports/daily`, `GET /api/attendance/overview` |
 | Cửa | `GET /api/zones`, `GET /api/devices`, `GET /api/access/logs`, `POST /api/access/open`, `GET /api/access/open/{id}` |
 | Thiết bị | `GET /api/devices` |
-| Công của tôi | `GET /api/me/attendance`, `GET /api/me/monthly` |
-| Lịch ca, xin nghỉ, lương của tôi | `GET /api/me/schedule`, `GET/POST /api/me/leaves`, `POST /api/me/leaves/{id}/cancel`, `GET /api/me/payslip` |
+| Công của tôi | `GET /api/me/monthly` |
+| Lịch ca, xin nghỉ, lương của tôi | `GET /api/me/calendar?month=`, `GET/POST /api/me/leaves`, `POST /api/me/leaves/{id}/cancel`, `GET /api/me/payslip` |
 | Phòng tôi (trưởng phòng) | `GET /api/reports/daily`, `/api/attendance/overview`, `/api/employees`, `/api/shifts`, `/api/payroll` |
 | Duyệt nghỉ (trưởng phòng) | `GET /api/leaves`, `POST /api/leaves/{id}/decide` |
 

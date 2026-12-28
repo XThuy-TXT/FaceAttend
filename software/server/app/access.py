@@ -74,8 +74,6 @@ class AccessService:
         if not self.db.row("SELECT id FROM zones"):
             self.save_zone({"name": "Cửa chính", "device_id": "station-01", "camera_id": "esp32cam-01",
                             "is_entrance": 1, "all_staff": 1})
-            self.save_zone({"name": "Phòng server", "device_id": "station-02", "camera_id": "esp32cam-01",
-                            "require_face": 1, "require_pin": 1, "only_in_shift": 1})
 
     # ================= sự kiện từ thiết bị =================
     def note_face(self, employee_id: int, device_id: str) -> None:

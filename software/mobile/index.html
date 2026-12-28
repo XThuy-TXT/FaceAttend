@@ -55,14 +55,20 @@
   </section>
 
   <section id="v-mine" hidden>
-    <p id="myToday" class="card"></p>
-    <h2 id="myMonth"></h2>
-    <dl id="myStats" class="stats"></dl>
-    <h2>30 ngày gần đây</h2>
-    <ul id="myList" class="list"></ul>
+    <div class="daybar" data-month></div>
+    <p class="card workdays"><strong id="myDaysCount">0</strong><span id="myDaysText"></span></p>
   </section>
 
-  <section id="v-sched" hidden><ul id="schedList" class="list"></ul></section>
+  <section id="v-sched" hidden>
+    <div class="daybar" data-month></div>
+    <div class="cal">
+      <div class="cal-head" aria-hidden="true"><span>T2</span><span>T3</span><span>T4</span><span>T5</span><span>T6</span><span>T7</span><span>CN</span></div>
+      <div id="calGrid" class="cal-grid"></div>
+    </div>
+    <p class="legend"><span class="chip ok">Đúng giờ</span><span class="chip warn">Đi muộn</span><span class="chip err">Chưa chấm công</span><span class="chip info">Nghỉ phép</span><span class="chip muted">Chưa đến / nghỉ tuần</span></p>
+    <h2 id="dayTitle" aria-live="polite"></h2>
+    <ul id="dayDetail" class="list"></ul>
+  </section>
 
   <section id="v-leave" hidden>
     <h2 id="leaveYear"></h2>

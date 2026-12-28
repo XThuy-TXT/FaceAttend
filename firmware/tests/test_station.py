@@ -27,7 +27,7 @@ def test_diagram_parts_exist():
     types = {p["type"] for p in d["parts"]}
     assert {"board-esp32-devkit-c-v4", "board-mfrc522", "wokwi-lcd2004",
             "wokwi-pir-motion-sensor", "wokwi-membrane-keypad",
-            "wokwi-relay-module", "wokwi-buzzer", "wokwi-slide-switch"} <= types
+            "wokwi-relay-module", "wokwi-buzzer", "wokwi-slide-switch", "wokwi-servo"} <= types
     lcds = {p["id"]: p for p in d["parts"] if p["type"] == "wokwi-lcd2004"}
     assert len(lcds) == 2
     assert lcds["lcdMain"]["attrs"]["i2cAddress"] == "0x27"
@@ -37,7 +37,7 @@ def test_diagram_parts_exist():
 def test_wiring_matches_sketch_pins():
     p, c = pins(), conns()
     expect = {
-        "rfid1:SDA": p["PIN_RC522_SS"], "rfid1:RST": p["PIN_RC522_RST"], "rfid1:SCK": p["PIN_SCK"],
+        "rfid1:SDA": p["PIN_RC522_SS"], "doorServo:PWM": p["PIN_SERVO"], "rfid1:SCK": p["PIN_SCK"],
         "rfid1:MISO": p["PIN_MISO"], "rfid1:MOSI": p["PIN_MOSI"],
         "lcdMain:SDA": p["PIN_SDA"], "lcdMain:SCL": p["PIN_SCL"],
         "lcdStatus:SDA": p["PIN_SDA"], "lcdStatus:SCL": p["PIN_SCL"],
@@ -49,6 +49,7 @@ def test_wiring_matches_sketch_pins():
     for part_pin, gpio in expect.items():
         assert (part_pin, f"esp:{gpio}") in c, f"{part_pin} phải nối GPIO{gpio}"
     assert ("rfid1:3.3V", "esp:3V3") in c  # RC522 chỉ chịu 3,3 V
+    assert ("rfid1:RST", "esp:3V3") in c  # GPIO4 nhường cho servo, RC522 reset bằng lệnh
 
 
 def test_no_pin_used_twice_and_safe_gpio():
@@ -177,3 +178,12 @@ def test_station_sends_attendance_kind():
     src = (ST / "sketch.ino").read_text(encoding="utf-8")
     assert "k == 'B'" in src and 'doc["kind"]' in src
     assert src == (ROOT / "hardware" / "wokwi" / "sketch.ino").read_text(encoding="utf-8")
+
+
+def test_station_is_main_door_only():
+    """Mạch demo chỉ là cửa chính: một ID trạm, không có phím đổi trạm."""
+    src = (ST / "sketch.ino").read_text(encoding="utf-8")
+    assert set(re.findall(r'"(station-\d+)"', src)) == {"station-01"}
+    assert "k == 'A'" not in src and "[A]" not in src
+    for line in re.findall(r'"(\[C\][^"]*)"', src):
+        assert len(line) <= 20  # LCD 20 cột

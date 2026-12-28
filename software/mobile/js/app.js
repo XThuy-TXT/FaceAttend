@@ -141,22 +141,10 @@
 
   // ---------- công của tôi (nhân viên) ----------
   async function loadMine() {
-    const today = todayIso(), month = today.slice(0, 7);
-    const [list, m] = await Promise.all([
-      api("/api/me/attendance?day_from=" + L.shiftDay(today, -30)), api("/api/me/monthly?month=" + month)]);
+    const m = await api("/api/me/monthly?month=" + month);
     return () => {
-      const days = L.myDays(list), now = days.filter((d) => d.day === today);
-      $("myToday").textContent = !now.length ? "Hôm nay bạn chưa chấm công."
-        : "Hôm nay: " + now.reverse().map((d) => `vào ${hhmm(d.in)}, ra ${hhmm(d.out)}`).join("; ");
-      $("myMonth").textContent = `Tháng ${month.slice(5)}/${month.slice(0, 4)}`;
-      stats("myStats", [["Ngày công", m ? m.days_present : 0], ["Đi muộn", m ? m.late_count : 0],
-        ["Về sớm", m ? m.early_leave_count : 0], ["Nghỉ phép", m ? m.leave_days : 0]]);
-      fill("myList", days.map((d) => {
-        const li = el("li"), [label, tone] = STATUS[d.status] || [d.status, "muted"];
-        li.append(el("strong", "", d.day.split("-").reverse().join("/")), el("span", "tag " + tone, d.minutes_late ? `${label} ${d.minutes_late} phút` : label),
-          el("small", "", L.timesText(d)));
-        return li;
-      }), "Chưa có lượt chấm công nào.");
+      $("myDaysCount").textContent = m ? m.days_present : 0;
+      $("myDaysText").textContent = `ngày đi làm trong ${monthText()}`;
     };
   }
   function stats(id, cells) {
@@ -164,14 +152,39 @@
   }
 
   // ---------- lịch ca, xin nghỉ, phiếu lương của tôi ----------
+  let calKey = "", picked = todayIso();
   async function loadSchedule() {
-    const today = todayIso(), days = await api(`/api/me/schedule?day_from=${today}&days=14`);
-    return () => fill("schedList", days.map((d) => {
-      const v = L.scheduleView(d), li = el("li");
-      li.append(el("strong", "", d.day === today ? `Hôm nay, ${v.title}` : v.title), el("span", "tag " + v.tone, v.label));
-      if (v.shift) li.append(el("small", "wide", v.shift));
+    const m = month, days = await api("/api/me/calendar?month=" + m);
+    return () => {
+      const today = todayIso(), key = JSON.stringify([today, days]);
+      if (key === calKey) return; // không vẽ lại khi số liệu chưa đổi, tránh mất ô đang chọn bằng bàn phím
+      calKey = key;
+      const cells = days.map((d) => {
+        const v = L.calendarDay(d), b = el("button", d.day === today ? "today" : "");
+        b.type = "button"; b.dataset.day = d.day; b.setAttribute("aria-label", v.aria);
+        b.append(el("b", "", +d.day.slice(8)), ...v.chips.map((c) => el("span", "chip " + c.tone, c.text)));
+        b.addEventListener("click", () => { pick(d.day, v); $("dayDetail").scrollIntoView({ block: "nearest" }); });
+        return [d.day, b, v];
+      });
+      $("calGrid").replaceChildren(...Array.from({ length: L.leadingBlanks(m + "-01") }, () => el("span")), ...cells.map((c) => c[1]));
+      const cur = cells.find((c) => c[0] === picked) || cells.find((c) => c[0] === today) || cells[0];
+      pick(cur[0], cur[2]);
+    };
+  }
+  function pick(day, v) {
+    picked = day;
+    for (const b of $("calGrid").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.day === day));
+    $("dayTitle").textContent = (day === todayIso() ? "Hôm nay, " : "") + v.title;
+    const items = v.items.map((i) => {
+      const li = el("li");
+      li.append(el("strong", "", i.name), el("span", "tag " + i.tone, i.label));
+      if (i.hours) li.append(el("small", "wide", "Giờ làm " + i.hours));
+      for (const [k, t] of i.lines) li.append(el("span", "", k), el("span", "money", t));
       return li;
-    }), "Chưa có lịch ca.");
+    });
+    if (v.off) items.unshift(el("li", "", v.off.detail));
+    if (v.override) items.push(el("li", "empty", "Ngày này được đổi ca riêng."));
+    fill("dayDetail", items, "Không có ca làm.");
   }
 
   async function loadLeaves() {

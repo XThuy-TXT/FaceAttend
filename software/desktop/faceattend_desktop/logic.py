@@ -78,6 +78,21 @@ OUTDATED_MSG = ("Server đang chạy là bản cũ nên không quét mặt đư�
                 "Hãy đóng cửa sổ server cũ rồi chạy run_server.bat trong thư mục mới.")
 
 
+def attendance_refused(res: dict | None) -> bool:
+    """Nhận ra mặt nhưng lượt chấm công không được ghi."""
+    a = (res or {}).get("attendance")
+    return bool(a) and not a.get("recorded")
+
+
+def keep_last_result(last: dict | None, res: dict | None, kind: str, now: float) -> bool:
+    """Vừa ghi công xong, camera quét tiếp cùng người: giữ thông báo đã ghi. last = {"id", "until"}."""
+    if not last or now >= last["until"] or kind != "AUTO":
+        return False
+    if not res or not res.get("recognized"):
+        return True
+    return res["employee"].get("id") == last["id"] and bool((res.get("attendance") or {}).get("duplicate"))
+
+
 def format_result(res: dict | None) -> tuple[str, str]:
     """Trả (thông điệp, tông màu) để hiển thị trên kiosk."""
     if not res:

@@ -166,7 +166,8 @@ class AttendanceService:
             if kind == "IN" and elapsed_s >= IN_COOLDOWN_MIN * 60:
                 open_session = open_session or (sh, in_rec)
                 continue
-            if not manual and elapsed_s < IN_COOLDOWN_MIN * 60:
+            # Khoá 20 phút chỉ chặn quét lặp; đã chủ động chọn "Kết thúc ca" thì không phải nhầm.
+            if not manual and kind != "OUT" and elapsed_s < IN_COOLDOWN_MIN * 60:
                 rem_min = max(1, int((IN_COOLDOWN_MIN * 60 - elapsed_s + 59) // 60))
                 return self._rejected(
                     "in_cooldown_20m",

@@ -60,13 +60,16 @@ flowchart LR
 | Linh kiện Wokwi | id | Nối tới ESP32 |
 |---|---|---|
 | LCD 20×4 I2C (0x27, 0x26) | lcdMain, lcdStatus | SDA→21, SCL→22 |
-| Đầu đọc thẻ MFRC522 | rfid1 | SDA→5, SCK→18, MOSI→23, MISO→19, RST→4, 3.3V |
+| Đầu đọc thẻ MFRC522 | rfid1 | SDA→5, SCK→18, MOSI→23, MISO→19, RST→3V3, nguồn 3.3V |
 | Bàn phím 4×4 | keypad1 | R1–R4→13, 14, 27, 26; C1–C4→25, 33, 32, 15 |
 | Cảm biến chuyển động PIR | pir1 | OUT→35 |
 | Công tắc cửa | door1 | 2→34, 1→GND, 3→3V3 |
 | Rơ-le khoá cửa + LED "KHOA MO" | relay1, ledLock | IN→16 |
+| Cánh cửa (servo) | doorServo | PWM→4, V+→5V, GND |
 | Còi | bz1 | 2→17 |
 | LED báo động, LED flash (220 Ω) | ledAlarm, ledFlash | 2, 12 |
+
+Cánh cửa: tay servo màu cam nằm dọc thân servo khi đóng (90°), chìa ra ngoài khi mở (0°). Cửa mở khi rơ-le mở khoá, hoặc khi gạt công tắc cửa (giả lập cạy cửa). Chân RST của MFRC522 nối 3V3 để nhường GPIO4 cho servo; thư viện khởi động lại đầu đọc bằng lệnh phần mềm.
 
 ## 11.3. Tài liệu triển khai
 
@@ -114,7 +117,7 @@ Cài extension *Wokwi Simulator*, biên dịch bằng Arduino CLI/PlatformIO, th
 | SIM-M07 | Wokwi chạy, bridge tắt | Sau 8 s: "Hết thời gian chờ kết quả", LED đỏ |
 
 ### Biên bản chạy trên wokwi.com (27/12/2026, mạch hai LCD)
-Chạy đúng `sketch.ino` và `diagram.json` hiện tại, chỉ đổi `TOPIC_ID` sang chuỗi thử. **Phản hồi của server được gửi giả lập qua MQTT**, chưa chạy cùng server, bridge và webcam thật.
+Chạy bản trước khi thêm cánh cửa, chỉ đổi `TOPIC_ID` sang chuỗi thử. **Phản hồi của server được gửi giả lập qua MQTT**, chưa chạy cùng server, bridge và webcam thật.
 
 | Thao tác | Kết quả trên mạch |
 |---|---|
@@ -129,12 +132,39 @@ Chạy đúng `sketch.ino` và `diagram.json` hiện tại, chỉ đổi `TOPIC_
 | Lệnh mở cửa từ xa | "MO CUA TU XA", rơ-le bật, trạm gửi `ack` |
 | Lệnh gửi cho trạm khác | Bị bỏ qua |
 | Gạt công tắc cửa, server báo động | "CANH BAO AN NINH", LED đỏ và còi |
-| Phím A | Đổi sang station-02 |
+| Phím A | Đổi trạm (đã bỏ từ 28/12/2026, mạch chỉ còn cửa chính) |
 
 Khi bàn phím không nhận phím, hãy giữ chuột lâu hơn hoặc bấm lại. Chưa thử tình huống mất broker rồi nối lại.
 
+Ảnh của lần chạy này (mạch chưa có cánh cửa):
+
 ![Mở cửa từ xa](../images/wokwi_mo_cua_tu_xa.png)
 ![Khuôn mặt hợp lệ, mở cửa](../images/wokwi_khuon_mat_mo_cua.png)
-![Báo động cửa](../images/wokwi_bao_dong_cua.png)
+
+### Biên bản chạy cánh cửa (28/12/2026)
+Phản hồi của server vẫn được gửi giả lập qua MQTT.
+
+| Thao tác | Kết quả trên mạch | Bản đã chạy |
+|---|---|---|
+| Khởi động | Cánh cửa đóng, WiFi và MQTT nối được | Bản hiện tại |
+| Phím D (thẻ mẫu), server cho mở 5 s | Rơ-le bật, cánh cửa mở rồi tự đóng | Bản hiện tại |
+| Gạt công tắc cửa, server báo động | Cánh cửa mở, LCD "CANH BAO AN NINH", LED đỏ và còi | Bản hiện tại |
+| Gạt công tắc về | Cánh cửa đóng | Bản hiện tại |
+| Chạm thẻ vào MFRC522 (RST nối 3V3) | Đọc đúng mã thẻ `01:02:03:04` | Bản thử đầu, khác góc và màu tay servo |
+| Lệnh mở cửa từ xa | Cánh cửa mở rồi tự đóng | Bản thử thứ hai, khác góc và màu tay servo |
+
+![Thẻ hợp lệ, cánh cửa mở](../images/wokwi_canh_cua_mo.png)
+![Cạy cửa, báo động](../images/wokwi_bao_dong_cua.png)
+
+### Biên bản chạy bản chỉ còn cửa chính (28/12/2026)
+Chạy bản hiện tại trên wokwi.com, chỉ đổi `TOPIC_ID` và mã kết nối MQTT sang chuỗi thử. Phản hồi của server được gửi giả lập.
+
+| Thao tác | Kết quả trên mạch |
+|---|---|
+| Khởi động | Biên dịch được, `WiFi OK`, `MQTT OK`, LCD hiện `TRAM: station-01` |
+| Phím A | Không có tác dụng, vẫn là `station-01` |
+| Phím D (thẻ mẫu), server cho mở | Gửi mã thẻ từ `station-01`, cánh cửa mở rồi tự đóng |
+| Lệnh mở cửa gửi cho `station-02` | Bị bỏ qua |
+| Lệnh mở cửa từ xa cho `station-01` | LCD `MO CUA TU XA`, cánh cửa mở rồi tự đóng |
 
 > Các mã SIM-U12..U18, SIM-M05..M07 ở trên mô tả mạch cũ `firmware/wokwi/`, không còn trong mã nguồn. Kết quả biên dịch: xem [mục 8](../08-firmware-esp32cam/README.md).
