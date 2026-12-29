@@ -54,7 +54,9 @@ def test_day_shift_chosen_kinds(svc):
 def test_out_after_shift_without_in(svc):
     _, _, att, e, _ = svc
     assert att.record(e, D(14, 17, 30), kind="OUT")["reason"] == "not_checked_in"
-    assert att.record(e, D(14, 17, 30))["reason"] == "outside_shift_window"
+    r = att.record(e, D(14, 17, 30))  # vừa hết ca mà chưa vào ca: nhắc ghi bù
+    assert r["reason"] == "not_checked_in" and r["missed_in"]
+    assert att.record(e, D(14, 20, 1))["reason"] == "outside_shift_window"
 
 
 def test_night_shift_out_next_morning_belongs_to_start_day(svc):
@@ -104,7 +106,7 @@ def test_api_kind(client, jpeg_factory):
     assert client.post("/api/recognize?kind=XYZ", files=files).status_code == 422
     assert client.post("/api/recognize?kind=OUT", files=files).json()["attendance"]["reason"] == "not_checked_in"
     evt = client.get("/api/iot/display-events?after=0", headers=KEY).json()[-1]
-    assert evt["decision"] == "INFO" and evt["unlock_ms"] == 0 and "CHUA CHAM VAO CA" in evt["lines"]
+    assert evt["decision"] == "GRANTED" and evt["unlock_ms"] > 0 and "CHUA CHAM VAO CA" in evt["lines"]
 
     att = client.post("/api/recognize?kind=IN", files=files).json()["attendance"]
     assert att["recorded"] and att["kind"] == "IN"

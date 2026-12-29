@@ -116,5 +116,6 @@ def test_payroll_formula(env):
     assert p["standard_days"] == 23 and p["days_present"] == 3 and p["paid_leave"] == 2
     assert p["late_minutes"] == 20 and p["late_penalty"] == 20_000
     assert p["absent"] == 23 - 3 - 2
-    expected = round((22_000_000 / 23 * 5 + 1_000_000 - 20_000) / 1000) * 1000
-    assert p["net_salary"] == expected
+    expected = round((23_000_000 / 23 * 5 - 20_000) / 1000) * 1000
+    assert p["net_salary"] == expected  # phụ cấp 1.000.000 cũng tính theo 5/23 ngày
+    assert p["allowance"] == round(1_000_000 * 5 / 23) and p["allowance_full"] == 1_000_000

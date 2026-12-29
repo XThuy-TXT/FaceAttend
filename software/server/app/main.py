@@ -66,6 +66,7 @@ class EmployeeUpdate(BaseModel):
     contract_type: Optional[str] = None
     base_salary: Optional[int] = None
     allowance: Optional[int] = None
+    salary_from: Optional[str] = None  # 'YYYY-MM': mức lương mới tính từ tháng này, bỏ trống = tháng hiện tại
     rfid_uid: Optional[str] = None
     annual_leave_days: Optional[float] = None
     shift_id: Optional[int] = None
@@ -188,6 +189,12 @@ class ManualLeaveIn(BaseModel):
     reason: str = ""
 
 
+class HolidayIn(BaseModel):
+    name: str
+    day_from: str
+    day_to: str = ""
+
+
 CONTRACT_TYPES = ("PROBATION", "OFFICIAL", "PART_TIME", "RESIGNED")
 
 # Trưởng phòng chỉ gọi được đúng các API này (ngoài /api/me*, /api/auth/*); mỗi API tự lọc theo phòng.
@@ -254,6 +261,7 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
     # Khởi tạo dữ liệu nền (an toàn khi chạy lại nhiều lần)
     auth.ensure_admin()
     hr.ensure_default_shifts()
+    hr.ensure_fixed_holidays()
     hr.sync_departments()
     access.ensure_default_zones()
     commands = DeviceCommandService(db, access, iot)
@@ -399,6 +407,8 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
         for k in ("base_salary", "allowance"):
             if data.get(k) is not None and data[k] < 0:
                 raise HTTPException(422, "Lương và phụ cấp không được âm")
+        if data.get("salary_from") and not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", data["salary_from"]):
+            raise HTTPException(422, "Tháng áp dụng lương phải có dạng YYYY-MM")
         uid = data.get("rfid_uid")
         if uid:
             from .db import normalize_uid
@@ -730,13 +740,17 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
                                            "shift": rec.get("shift", ""), "score": res.score})
             else:
                 rsn = rec.get("reason", "")
-                # Đang trong ca thì khuôn mặt mở cửa như thẻ, không ghi thêm công
-                if rsn in ("in_cooldown_20m", "too_early_out", "already_checked_in") and access.face_unlock_due(emp["id"]):
+                # Trong ca, vừa hết ca hoặc quên vào ca: khuôn mặt mở cửa như thẻ, không ghi thêm công
+                if rsn in ("in_cooldown_20m", "too_early_out", "already_checked_in", "already_checked_out",
+                           "not_checked_in") and access.face_unlock_due(emp["id"]):
+                    note = {"already_checked_out": ["DA KET THUC CA NAY", "Mo cua 5s"],
+                            "not_checked_in": ["CHUA CHAM VAO CA", "Bao quan tri ghi bu" if rec.get("missed_in")
+                                               else "Chon VAO CA truoc"]}.get(rsn, ["DANG TRONG CA", "Mo cua 5s"])
                     out["door_opened"] = True
                     out["stations"] = access.note_face_unlock(emp)
                     push_display_event(
                         "GRANTED", src_tag,
-                        [f"OK {emp['code']} [{src_tag}]", rec.get("shift", ""), "DANG TRONG CA", "Mo cua 5s"],
+                        [f"OK {emp['code']} [{src_tag}]", rec.get("shift", ""), *note],
                         unlock_ms=UNLOCK_MS, code=emp["code"], shift=rec.get("shift", ""), status=rsn,
                         stations=out["stations"],
                     )
@@ -1056,6 +1070,9 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
                 g["hours"] = max(0.0, round(dt.total_seconds() / 3600.0, 1))
             elif g["in"]:
                 g["missing_out"] = hr.out_overdue(g["day"], g["shift_id"], now_dt)
+            if g["in"]:
+                g["half_day"] = hr.shift_credit(g["day"], g["shift_id"], g["in"], g["out"]) < 1
+                g["unscheduled"] = not hr.is_workday(g["employee_id"], date.fromisoformat(g["day"]))
             rows_out.append(g)
 
         # Gộp thêm các ngày nghỉ có phép đã duyệt
@@ -1129,7 +1146,10 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
         w.writerow(["Ngay", "Ma NV", "Ho ten", "Phong ban", "Ca", "Vao ca", "Ket thuc ca", "So gio", "Trang thai",
                     "Phut muon", "Phut ve som", "Ghi chu"])
         for r in rows:
-            note = "Thieu luot ket thuc ca" if r.get("missing_out") else r.get("reason", "")
+            note = "; ".join(t for t in ("Thieu luot ket thuc ca" if r.get("missing_out") else "",
+                                         "Nua cong" if r.get("half_day") else "",
+                                         "Ngay nghi chua xep ca, khong tinh cong" if r.get("unscheduled") else "",
+                                         r.get("reason", "")) if t)
             w.writerow([r["day"], r["code"], r["name"], r["department"], r["shift_name"], (r["in"] or "")[11:16],
                         (r["out"] or "")[11:16], r["hours"] or "", names.get(r["status"], r["status"]),
                         r["minutes_late"] or "", r.get("minutes_early") or "", note])
@@ -1168,7 +1188,10 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
                 continue
             if scope is not None and r["department"] != scope:
                 continue
-            r["leave_days"] = len(hr.leave_days_in(r["employee_id"], d1, d2).keys() - r.pop("days"))
+            came = r.pop("days")
+            r["leave_days"] = len(hr.leave_days_in(r["employee_id"], d1, d2).keys() - came)
+            r["days_attended"] = len(came)  # số ngày có mặt; days_present là số công, khớp với bảng lương
+            r["days_present"] = sum(hr.work_credits(r["employee_id"], d1, d2)[0].values())
             out.append(r)
         return out
 
@@ -1264,6 +1287,21 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
             r.update(code=e["code"], name=e["name"], department=e["department"])
         return rows
 
+    # ---------------- ngày lễ ----------------
+    @app.get("/api/holidays")
+    def list_holidays(year: Optional[int] = None, user: dict = Depends(staff)):
+        return hr.list_holidays(year or date.today().year)
+
+    @app.post("/api/holidays", status_code=201)
+    def add_holidays(body: HolidayIn, user: dict = Depends(admin)):
+        return hr.add_holidays(body.name, body.day_from, body.day_to)
+
+    @app.delete("/api/holidays/{day}")
+    def delete_holiday(day: str, user: dict = Depends(admin)):
+        if not hr.delete_holiday(day):
+            raise HTTPException(404, "Không tìm thấy ngày lễ")
+        return {"deleted": day}
+
     # ---------------- nghỉ phép ----------------
     @app.get("/api/leaves")
     def list_leaves(status: Optional[str] = None, user: dict = Depends(staff)):
@@ -1301,12 +1339,14 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
         rows = hr.payroll(m, department=dept_scope(user))
         buf = io.StringIO()
         w = csv.writer(buf)
-        w.writerow(["Ma NV", "Ho ten", "Phong ban", "Ngay chuan", "Ngay cong", "Phep co luong", "Nghi khong luong",
-                    "Vang", "Phut muon", "Luong co ban", "Phu cap", "Luong ngay", "Phat muon", "Thuc linh", "Ca thieu luot ra"])
+        w.writerow(["Ma NV", "Ho ten", "Phong ban", "Ngay chuan", "Ngay cong", "Phep co luong", "Ngay le", "Nghi khong luong",
+                    "Vang", "Phut muon", "Luong co ban", "Phu cap thang", "Phu cap duoc huong", "Luong ngay",
+                    "Phat muon", "Thuc linh", "Ca thieu luot ra", "Ngay nghi di lam chua xep ca"])
         for r in rows:
             w.writerow([r["code"], r["name"], r["department"], r["standard_days"], r["days_present"],
-                        r["paid_leave"], r["unpaid_leave"], r["absent"], r["late_minutes"], r["base_salary"],
-                        r["allowance"], r["daily_rate"], r["late_penalty"], r["net_salary"], r["missing_out"]])
+                        r["paid_leave"] - r["holidays"], r["holidays"], r["unpaid_leave"], r["absent"], r["late_minutes"], r["base_salary"],
+                        r["allowance_full"], r["allowance"], r["daily_rate"], r["late_penalty"], r["net_salary"],
+                        r["missing_out"], r["unscheduled_days"]])
         return StreamingResponse(iter(["﻿" + buf.getvalue()]), media_type="text/csv",
                                  headers={"Content-Disposition": f"attachment; filename=bangluong-{m}.csv"})
 

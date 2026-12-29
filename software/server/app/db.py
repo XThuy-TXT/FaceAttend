@@ -79,6 +79,19 @@ CREATE TABLE IF NOT EXISTS shift_history (
     set_at TEXT DEFAULT '',       -- lúc quản trị viên bấm lưu
     PRIMARY KEY (employee_id, day_from)
 );
+-- Mức lương theo thời gian: dòng có month_from lớn nhất mà <= tháng cần tính là mức của tháng đó.
+-- Nhân viên chưa đổi lương lần nào thì không có dòng nào, dùng cột base_salary, allowance của hồ sơ.
+CREATE TABLE IF NOT EXISTS salary_history (
+    employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    month_from TEXT NOT NULL,     -- 'YYYY-MM'; '' = từ đầu
+    base_salary INTEGER NOT NULL,
+    allowance INTEGER NOT NULL,
+    PRIMARY KEY (employee_id, month_from)
+);
+CREATE TABLE IF NOT EXISTS holidays (
+    day TEXT PRIMARY KEY,         -- YYYY-MM-DD, nghỉ hưởng nguyên lương
+    name TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS app_meta (
     key TEXT PRIMARY KEY,
     value TEXT DEFAULT ''
@@ -395,6 +408,10 @@ class Database:
             self.set_employee_shift_ids(emp_id, [data["shift_id"]] if data["shift_id"] is not None else [])
         if has_shift_ids:
             sets = [(k, v) for k, v in sets if k != "shift_id"]
+        money = {k: v for k, v in sets if k in ("base_salary", "allowance")}
+        if money:
+            sets = [(k, v) for k, v in sets if k not in money]
+            self.set_salary(emp_id, money, data.get("salary_from") or now_iso()[:7])
         before = self.row("SELECT active, contract_type FROM employees WHERE id=?", (emp_id,))
         if sets:
             self._q(f"UPDATE employees SET {', '.join(k + '=?' for k, _ in sets)} WHERE id=?",
@@ -405,6 +422,33 @@ class Database:
             self._q("UPDATE employees SET left_on=? WHERE id=?", (left, emp_id))
             emp["left_on"] = left
         return emp
+
+    # ---------- mức lương theo tháng ----------
+    def salary_on(self, emp_id: int, month: str) -> dict:
+        """{'base_salary', 'allowance'} áp dụng cho tháng 'YYYY-MM'."""
+        r = (self.row("SELECT base_salary, allowance FROM salary_history WHERE employee_id=? AND month_from<=? "
+                      "ORDER BY month_from DESC LIMIT 1", (emp_id, month))
+             or self.row("SELECT base_salary, allowance FROM employees WHERE id=?", (emp_id,)) or {})
+        return {k: int(r.get(k) or 0) for k in ("base_salary", "allowance")}
+
+    def set_salary(self, emp_id: int, money: dict, month_from: str) -> None:
+        """Đổi mức lương từ một tháng trở đi, các tháng trước giữ mức cũ. Người chưa từng nhập lương
+        thì mức đầu tiên áp dụng cho mọi tháng. Cột trong hồ sơ luôn là mức của tháng hiện tại."""
+        old = self.salary_on(emp_id, month_from)
+        new = {**old, **{k: int(v) for k, v in money.items()}}
+        if new == old:
+            return
+        tracked = self.row("SELECT 1 FROM salary_history WHERE employee_id=?", (emp_id,))
+        if tracked or old["base_salary"]:
+            sql = ("INSERT INTO salary_history(employee_id,month_from,base_salary,allowance) VALUES (?,?,?,?) "
+                   "ON CONFLICT(employee_id,month_from) DO UPDATE SET base_salary=excluded.base_salary, "
+                   "allowance=excluded.allowance")
+            if not tracked:
+                self._q(sql, (emp_id, "", old["base_salary"], old["allowance"]))
+            self._q(sql, (emp_id, month_from, new["base_salary"], new["allowance"]))
+            new = self.salary_on(emp_id, now_iso()[:7])
+        self._q("UPDATE employees SET base_salary=?, allowance=? WHERE id=?",
+                (new["base_salary"], new["allowance"], emp_id))
 
     def delete_employee(self, emp_id: int) -> bool:
         return self._q("DELETE FROM employees WHERE id=?", (emp_id,)).rowcount > 0

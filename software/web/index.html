@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>FaceAttend-IoT · Quản trị chấm công &amp; Wokwi</title>
-  <link rel="stylesheet" href="css/style.css?v=20261229b" />
+  <link rel="stylesheet" href="css/style.css?v=20261229c" />
 </head>
 <body>
 <div class="layout">
@@ -178,7 +178,7 @@
         <h1>Thống kê công tháng</h1>
         <p class="sub">Tổng hợp chuyên cần, ngày nghỉ có phép, số lần đi muộn/về sớm theo từng nhân viên và phòng ban.</p>
         <div class="grid stats">
-          <div class="card stat ok"><div class="label">Tổng ngày có mặt</div><div class="value" id="rep-kpi-days">–</div></div>
+          <div class="card stat ok"><div class="label">Tổng ngày công</div><div class="value" id="rep-kpi-days">–</div></div>
           <div class="card stat"><div class="label">Tổng ngày nghỉ phép</div><div class="value" id="rep-kpi-leave">–</div></div>
           <div class="card stat warn"><div class="label">Tổng lượt đi muộn</div><div class="value" id="rep-kpi-late">–</div></div>
           <div class="card stat"><div class="label">Tỷ lệ đúng giờ</div><div class="value" id="rep-kpi-rate">–</div></div>
@@ -289,6 +289,10 @@
             <span class="sub" style="margin:0">Bấm vào một ô để đổi ca ngày đó</span></div>
             <div style="overflow:auto"><table id="sch-table"></table></div></div>
         </div>
+        <div class="card" style="margin-top:14px"><div class="toolbar"><strong>Ngày lễ</strong><label>Năm <input type="number" id="hol-year" min="2020" max="2100" style="width:90px" /></label>
+            <span class="spacer"></span><button class="btn sm primary" id="btn-add-hol">+ Ngày lễ</button></div>
+          <p class="sub" style="margin:0 0 10px">Ngày lễ rơi vào thứ 2 đến thứ 6 được nghỉ hưởng nguyên lương, không tính vắng, không trừ phép. Ngày dương lịch cố định đã có sẵn; Tết Nguyên đán, Giỗ Tổ, ngày nghỉ liền kề 2/9 và nghỉ bù thì thêm theo lịch của năm. Ai đi làm ngày lễ thì xếp ca ngày đó ở Lịch tuần.</p>
+          <table><thead><tr><th>Ngày</th><th>Tên</th><th></th></tr></thead><tbody id="hol-body"></tbody></table></div>
       </section>
 
       <!-- DUYỆT ĐƠN NGHỈ -->
@@ -321,7 +325,7 @@
       <!-- BẢNG LƯƠNG -->
       <section id="view-payroll" class="hidden">
         <h1>Bảng lương tháng</h1>
-        <p class="sub">Thực lĩnh = lương cơ bản ÷ ngày công chuẩn × (ngày có mặt + phép có lương) + phụ cấp − phạt đi muộn.</p>
+        <p class="sub">Thực lĩnh = (lương cơ bản + phụ cấp) ÷ công chuẩn × (ngày công + phép có lương + ngày lễ) − phạt đi muộn. Phụ cấp nhiều nhất bằng mức tháng. Làm dưới nửa ca tính nửa công. Cuối tuần, ngày lễ chỉ tính công khi đã xếp ca ở Ca làm việc.</p>
         <div class="grid stats">
           <div class="card stat ok"><div class="label">Tổng quỹ lương</div><div class="value money" id="pay-kpi-net">–</div></div>
           <div class="card stat"><div class="label">Tổng phụ cấp</div><div class="value money" id="pay-kpi-allowance">–</div></div>
@@ -338,7 +342,7 @@
             <a class="btn sm" id="btn-pay-export" href="#">Xuất CSV cả tháng</a>
           </div>
           <div class="sub" id="pay-note" style="margin-bottom:10px"></div>
-          <div class="table-scroll"><table class="pay-table"><thead><tr><th>Mã</th><th>Họ tên</th><th>Phòng ban</th><th class="num" title="Số ngày thứ 2 đến thứ 6 trong tháng">Công chuẩn</th><th class="num">Có mặt</th><th class="num" title="Phép năm và nghỉ ốm">Phép</th><th class="num" title="Việc riêng và nghỉ không lương">Không lương</th><th class="num">Vắng</th><th class="num">Phút muộn</th><th class="num">Lương CB</th><th class="num">Phụ cấp</th><th class="num">Phạt</th><th class="num">Thực lĩnh</th><th></th></tr></thead>
+          <div class="table-scroll"><table class="pay-table"><thead><tr><th>Mã</th><th>Họ tên</th><th>Phòng ban</th><th class="num" title="Số ngày thứ 2 đến thứ 6 trong tháng, gồm cả ngày lễ">Công chuẩn</th><th class="num">Ngày công</th><th class="num" title="Phép năm, nghỉ ốm và ngày lễ">Phép, lễ</th><th class="num" title="Việc riêng và nghỉ không lương">Không lương</th><th class="num">Vắng</th><th class="num" title="Phút muộn bị phạt. Ngày chỉ tính nửa công thì không phạt thêm">Phút muộn</th><th class="num">Lương CB</th><th class="num" title="Đã tính theo ngày công, phép có lương và ngày lễ">Phụ cấp</th><th class="num">Phạt</th><th class="num">Thực lĩnh</th><th></th></tr></thead>
             <tbody id="pay-body"></tbody><tfoot id="pay-foot"></tfoot></table></div>
         </div>
       </section>
@@ -552,8 +556,9 @@
   <form class="form" id="sal-form" style="grid-template-columns:1fr" onsubmit="return false">
     <label>Lương cơ bản (₫/tháng) *<input type="number" name="base_salary" min="0" step="100000" /><span class="err-text" id="sal-err-base_salary"></span></label>
     <label>Phụ cấp (₫/tháng)<input type="number" name="allowance" min="0" step="100000" /><span class="err-text" id="sal-err-allowance"></span></label>
+    <label>Áp dụng từ tháng *<input type="month" name="salary_from" /><span class="err-text" id="sal-err-salary_from"></span></label>
   </form>
-  <p class="sub" style="margin:6px 0 0">Mức mới lưu vào hồ sơ nhân viên và áp dụng khi tính lại mọi tháng.</p>
+  <p class="sub" style="margin:6px 0 0">Các tháng trước tháng áp dụng giữ nguyên mức cũ. Người chưa từng nhập lương thì mức đầu tiên dùng cho mọi tháng.</p>
   <div class="toolbar" style="margin:16px 0 0">
     <span class="spacer"></span>
     <button class="btn" type="button" onclick="this.closest('dialog').close()">Huỷ</button>
@@ -576,8 +581,8 @@
   <div class="toolbar" style="margin-top:16px"><span class="spacer"></span><button class="btn" onclick="this.closest('dialog').close()">Huỷ</button><button class="btn primary" id="zone-save">Lưu</button></div>
 </dialog>
 <div class="toast" id="toast"></div>
-<script src="js/utils.js?v=20261229b"></script>
-<script src="js/kiosk_guide.js?v=20261229b"></script>
-<script src="js/app.js?v=20261229b"></script>
+<script src="js/utils.js?v=20261229c"></script>
+<script src="js/kiosk_guide.js?v=20261229c"></script>
+<script src="js/app.js?v=20261229c"></script>
 </body>
 </html>

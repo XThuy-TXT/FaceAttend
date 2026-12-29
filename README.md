@@ -33,7 +33,7 @@
 - **Nghiệp vụ chấm công đa ca & ca đêm**:
   - Hỗ trợ **Ca đêm** xuyên ngày (ví dụ `22:00 – 06:00`) và gán **nhiều ca** cho cùng một nhân viên (ràng buộc tối thiểu **cách nhau ≥ 3 tiếng**).
   - Cho phép chấm `IN` từ **trước giờ vào ca 30 phút** đến hết ca (`ON_TIME` trong thời gian ân hạn, `LATE` ghi rõ số phút đi muộn).
-  - Tự động bỏ qua lượt quét trùng trong **20 phút đầu** sau khi chấm `IN`; chỉ ghi nhận **1 lần chấm `OUT` sau khi hết giờ ca**; quá nửa ca mà chưa vào ca thì chế độ Tự động không tự ghi vào ca; hết ca không chấm công và không có đơn nghỉ sẽ tự động ghi nhận **Vắng không phép (`ABSENT`)**.
+  - Tự động bỏ qua lượt quét trùng trong **20 phút đầu** sau khi chấm `IN`; chỉ ghi nhận **1 lần chấm `OUT` sau khi hết giờ ca**; quá nửa ca mà chưa vào ca thì chế độ Tự động không tự ghi vào ca, chỉ nhắc ghi bù; làm dưới nửa ca tính nửa công; hết ca không chấm công và không có đơn nghỉ sẽ tự động ghi nhận **Vắng không phép (`ABSENT`)**.
   - Chu kỳ quét Kiosk Web & Desktop: **delay 3 giây**.
 - **Đồng bộ 2 chiều với trạm Wokwi (Dual LCD 20×4)**:
   - Mạch Wokwi tại [`firmware/station/`](firmware/station/) (và bản sao tại [`hardware/wokwi/`](hardware/wokwi/)) trang bị **2 màn hình LCD 20×4 I2C**:

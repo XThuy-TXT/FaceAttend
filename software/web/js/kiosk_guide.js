@@ -104,12 +104,24 @@
     }
     const att = res.attendance || {};
     if (res.door_opened && !att.recorded) {
+      if (att.reason === "already_checked_out") {
+        return { stageClass: "state-ok", hudText: "Đã kết thúc ca — đã mở cửa, không ghi thêm công", activeStep: "done", tone: "ok" };
+      }
+      if (att.reason === "not_checked_in") {
+        return {
+          stageClass: "state-align",
+          hudText: att.missed_in ? "Đã mở cửa, CHƯA ghi công: chưa vào ca — báo quản trị viên ghi bù"
+            : `Đã mở cửa, CHƯA ghi công: hãy chọn "Vào ca" trước`,
+          activeStep: "done",
+          tone: "warn",
+        };
+      }
       return { stageClass: "state-ok", hudText: "Đang trong ca — đã mở cửa, không ghi thêm công", activeStep: "done", tone: "ok" };
     }
     if (att.missed_in) {
       return {
         stageClass: "state-align",
-        hudText: `Chưa ghi: đã quá nửa ca mà chưa vào ca — báo quản trị viên ghi bù`,
+        hudText: `Chưa ghi: ${att.shift_over ? "ca đã hết" : "ca đã quá nửa"} mà chưa vào ca — báo quản trị viên ghi bù`,
         activeStep: "done",
         tone: "warn",
       };

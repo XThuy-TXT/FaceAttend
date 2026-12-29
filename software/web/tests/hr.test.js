@@ -87,3 +87,17 @@ test("đã nghỉ việc theo hợp đồng hoặc trạng thái thì không cò
   assert.strictEqual(U.isWorking({ active: 1, contract_type: "RESIGNED" }), false);
   assert.strictEqual(U.isWorking({ active: 0, contract_type: "FULL_TIME" }), false);
 });
+
+test("Mở cửa sau khi kết thúc ca hoặc quên vào ca: nói đúng tình trạng, không báo là đang trong ca", () => {
+  const msg = (a) => U.recognitionMessage({ recognized: true, door_opened: true, employee: { name: "An" }, attendance: { recorded: false, ...a } });
+  assert.match(msg({ reason: "already_checked_out" }).text, /đã kết thúc ca này rồi, đã mở cửa/);
+  assert.match(msg({ reason: "not_checked_in", missed_in: true }).text, /chưa ghi công.*ghi bù/);
+  const over = msg({ reason: "not_checked_in", missed_in: true, shift_over: true });
+  assert.match(over.text, /Ca đã hết/); assert.doesNotMatch(over.text, /Vào ca/); assert.equal(over.tone, "warn");
+  assert.match(msg({ reason: "too_early_out" }).text, /đang trong ca/);
+});
+
+test("validateSalary: tháng áp dụng", () => {
+  assert.ok(U.validateSalary({ base_salary: "1", allowance: "", salary_from: "" }).salary_from);
+  assert.deepEqual(U.validateSalary({ base_salary: "1", allowance: "", salary_from: "2026-12" }), {});
+});

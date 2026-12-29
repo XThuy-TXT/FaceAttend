@@ -495,7 +495,7 @@ loaders.attendance = async () => {
       : "";
     const statusHtml = isLeave
       ? leaveTag
-      : `${g.status === "EARLY_LEAVE" && g.minutes_early ? "" : badge(g.status)}${g.minutes_late ? ` <span class="sub" style="margin:0">${g.minutes_late} phút</span>` : ""}${g.minutes_early ? ` ${badge("EARLY_LEAVE")} <span class="sub" style="margin:0">${g.minutes_early} phút</span>` : ""}${g.missing_out ? ' <span class="badge warn">Thiếu giờ ra</span>' : ""}${isAbsent && g.reason ? ` <span class="sub" style="margin:0">${U.escapeHtml(g.reason)}</span>` : ""}${leaveTag ? " " + leaveTag : ""}`;
+      : `${g.status === "EARLY_LEAVE" && g.minutes_early ? "" : badge(g.status)}${g.minutes_late ? ` <span class="sub" style="margin:0">${g.minutes_late} phút</span>` : ""}${g.minutes_early ? ` ${badge("EARLY_LEAVE")} <span class="sub" style="margin:0">${g.minutes_early} phút</span>` : ""}${g.missing_out ? ' <span class="badge warn">Thiếu giờ ra</span>' : ""}${g.half_day ? ' <span class="badge warn" title="Làm chưa được nửa ca">Nửa công</span>' : ""}${g.unscheduled ? ' <span class="badge warn" title="Đi làm cuối tuần hoặc ngày lễ mà chưa được xếp ca nên chưa tính công. Xếp ca ngày này ở Ca làm việc, Lịch tuần thì được tính">Chưa xếp ca</span>' : ""}${isAbsent && g.reason ? ` <span class="sub" style="margin:0">${U.escapeHtml(g.reason)}</span>` : ""}${leaveTag ? " " + leaveTag : ""}`;
     const edited = (kind) => {
       const x = (g.edits || []).find((e) => e.kind === kind);
       if (!x) return "";
@@ -624,20 +624,21 @@ function renderReport() {
   const totDays = rows.reduce((a, r) => a + (r.days_present || 0), 0);
   const totLeave = rows.reduce((a, r) => a + (r.leave_days || 0), 0);
   const totLate = rows.reduce((a, r) => a + (r.late_count || 0), 0);
-  const rate = totDays ? Math.max(0, Math.round(((totDays - totLate) / totDays) * 100)) : 0;
+  const came = rows.reduce((a, r) => a + (r.days_attended || 0), 0);
+  const rate = came ? Math.max(0, Math.round(((came - totLate) / came) * 100)) : 0;
   $("#rep-kpi-days").textContent = totDays;
   $("#rep-kpi-leave").textContent = totLeave;
   $("#rep-kpi-late").textContent = totLate;
-  $("#rep-kpi-rate").textContent = totDays ? `${rate}%` : "–";
+  $("#rep-kpi-rate").textContent = came ? `${rate}%` : "–";
 
   $("#rep-body").innerHTML = rows.map((r) => {
-    const rRate = r.days_present ? Math.max(0, Math.round(((r.days_present - r.late_count) / r.days_present) * 100)) : 0;
+    const rRate = r.days_attended ? Math.max(0, Math.round(((r.days_attended - r.late_count) / r.days_attended) * 100)) : 0;
     const barCls = rRate >= 85 ? "" : rRate >= 60 ? "warn" : "err";
     return `<tr>
       <td class="mono">${U.escapeHtml(r.code)}</td><td>${U.escapeHtml(r.name)}</td><td>${U.escapeHtml(r.department || "–")}</td>
       <td class="num">${r.days_present}</td><td class="num">${r.leave_days || 0}</td><td class="num">${r.late_count}</td>
       <td class="num">${r.late_minutes}</td><td class="num">${r.early_leave_count}</td>
-      <td><span class="bar-track"><span class="bar-fill ${barCls}" style="width:${rRate}%"></span></span><span class="mono">${r.days_present ? rRate + "%" : "–"}</span></td>
+      <td><span class="bar-track"><span class="bar-fill ${barCls}" style="width:${rRate}%"></span></span><span class="mono">${r.days_attended ? rRate + "%" : "–"}</span></td>
     </tr>`;
   }).join("") || `<tr><td colspan="9" class="sub">Không có dữ liệu</td></tr>`;
 }
@@ -908,11 +909,38 @@ loaders.shifts = async () => {
   $("#sch-table").className = "sched";
   $("#sch-table").innerHTML = `<thead><tr><th>Nhân viên</th>${days.map((d) => `<th>${wd[new Date(d + "T00:00").getDay()]} ${U.formatDateVi(d).slice(0, 5)}</th>`).join("")}</tr></thead><tbody>` +
     rows.map((r) => `<tr><td>${U.escapeHtml(r.name)} <span class="pill">${U.escapeHtml(r.code)}</span></td>` + r.days.map((d) => {
-      const cls = d.leave ? "leave" : d.weekend ? "off" : "";
-      const txt = d.leave ? U.leaveTypeLabel(d.leave) : d.weekend ? "Nghỉ" : U.escapeHtml(d.shift);
+      const off = !d.override && (d.holiday || d.weekend);  // ngày nghỉ đã xếp ca thì hiện ca
+      const cls = off ? "off" : d.leave ? "leave" : "";
+      const txt = off ? U.escapeHtml(d.holiday ? "Lễ: " + d.holiday : "Nghỉ") : d.leave ? U.leaveTypeLabel(d.leave) : U.escapeHtml(d.shift);
       return `<td class="cell ${cls}" data-emp="${r.employee_id}" data-day="${d.day}" title="${d.override ? "Đã đổi ca" : ""}">${txt}${d.override ? " ✱" : ""}</td>`;
     }).join("") + "</tr>").join("") + "</tbody>";
+  await loadHolidays();
 };
+async function loadHolidays() {
+  if (!$("#hol-year").value) $("#hol-year").value = new Date().getFullYear();
+  const wd = ["Chủ nhật", "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7"];
+  const rows = await api("/holidays?year=" + encodeURIComponent($("#hol-year").value));
+  $("#hol-body").innerHTML = rows.map((h) => `<tr><td>${wd[new Date(h.day + "T00:00").getDay()]}, ${U.formatDateVi(h.day)}</td><td>${U.escapeHtml(h.name)}</td>
+    <td style="text-align:right"><button class="btn sm danger" data-hdel="${h.day}">Xoá</button></td></tr>`).join("")
+    || `<tr><td colspan="3" class="sub">Năm này chưa có ngày lễ nào</td></tr>`;
+}
+$("#hol-year").onchange = () => loadHolidays().catch((e) => toast("Lỗi: " + e.message));
+$("#btn-add-hol").onclick = async () => {
+  const r = await askFields("Thêm ngày lễ", [{ name: "name", label: "Tên ngày lễ" }, { name: "day_from", label: "Từ ngày", type: "date" },
+    { name: "day_to", label: "Đến ngày (bỏ trống nếu một ngày)", type: "date" }], "Thêm");
+  if (!r) return;
+  try {
+    const added = await api("/holidays", jsonOpts("POST", r));
+    $("#hol-year").value = added[0].day.slice(0, 4);
+    toast(`Đã thêm ${added.length} ngày lễ`); loaders.shifts();
+  } catch (e) { toast("Lỗi: " + e.message); }
+};
+$("#hol-body").addEventListener("click", async (ev) => {
+  const day = ev.target.dataset.hdel; if (!day) return;
+  if (!(await askConfirm("Xoá ngày lễ", `Xoá ngày lễ ${U.formatDateVi(day)}? Ngày này sẽ tính lại là ngày làm việc.`))) return;
+  try { await api("/holidays/" + day, { method: "DELETE" }); toast("Đã xoá ngày lễ"); loaders.shifts(); }
+  catch (e) { toast("Lỗi: " + e.message); }
+});
 $("#btn-sch").onclick = loaders.shifts;
 $("#sch-table").addEventListener("click", async (ev) => {
   const td = ev.target.closest("td.cell"); if (!td) return;
@@ -1040,7 +1068,7 @@ function renderPayroll() {
   $("#pay-kpi-missing").textContent = t.missing + " người";
   $("#pay-body").innerHTML = rows.map((r) => `<tr>
     <td class="mono">${U.escapeHtml(r.code)}</td><td>${U.escapeHtml(r.name)}</td><td>${U.escapeHtml(r.department || "–")}</td>
-    <td class="num">${r.standard_days}</td><td class="num">${r.days_present}${r.missing_out ? `<br><span class="badge warn" style="white-space:nowrap" title="Ca có giờ vào nhưng thiếu giờ kết thúc, vẫn tính công. Xem và sửa ở Bảng chấm công">${r.missing_out} ca thiếu giờ ra</span>` : ""}</td><td class="num">${r.paid_leave}</td>
+    <td class="num">${r.standard_days}</td><td class="num">${r.days_present}${r.missing_out ? `<br><span class="badge warn" style="white-space:nowrap" title="Ca có giờ vào nhưng thiếu giờ kết thúc, vẫn tính công. Xem và sửa ở Bảng chấm công">${r.missing_out} ca thiếu giờ ra</span>` : ""}${r.half_days ? `<br><span class="sub" style="margin:0;white-space:nowrap">${r.half_days} ngày nửa công</span>` : ""}${r.unscheduled_days ? `<br><span class="badge warn" style="white-space:nowrap" title="Đi làm cuối tuần hoặc ngày lễ mà chưa được xếp ca nên chưa tính công. Xếp ca ngày đó ở Ca làm việc, Lịch tuần thì được tính">${r.unscheduled_days} ngày chưa xếp ca</span>` : ""}</td><td class="num">${r.paid_leave}${r.holidays ? `<br><span class="sub" style="margin:0;white-space:nowrap">gồm ${r.holidays} ngày lễ</span>` : ""}</td>
     <td class="num">${r.unpaid_leave}</td><td class="num">${r.absent}</td><td class="num">${r.late_minutes}</td>
     <td class="num">${r.base_salary > 0 ? U.formatMoney(r.base_salary) : '<span class="badge warn">Chưa nhập</span>'}</td>
     <td class="num">${U.formatMoney(r.allowance)}</td><td class="num">${U.formatMoney(-r.late_penalty)}</td>
@@ -1077,18 +1105,19 @@ $("#pay-body").addEventListener("click", (ev) => {
   const r = payRows.find((x) => x.employee_id == btn.dataset.sal), f = $("#sal-form");
   salaryEmp = r.employee_id;
   $("#sal-name").textContent = r.name;
-  f.base_salary.value = r.base_salary || ""; f.allowance.value = r.allowance;
-  $("#sal-err-base_salary").textContent = ""; $("#sal-err-allowance").textContent = "";
+  f.base_salary.value = r.base_salary || ""; f.allowance.value = r.allowance_full;
+  f.salary_from.value = $("#pay-month").value;
+  $("#sal-err-base_salary").textContent = ""; $("#sal-err-allowance").textContent = ""; $("#sal-err-salary_from").textContent = "";
   $("#salary-dialog").showModal();
 });
 $("#sal-save").onclick = async () => {
-  const f = $("#sal-form"), d = { base_salary: f.base_salary.value, allowance: f.allowance.value };
+  const f = $("#sal-form"), d = { base_salary: f.base_salary.value, allowance: f.allowance.value, salary_from: f.salary_from.value };
   const errs = U.validateSalary(d);
-  for (const k of ["base_salary", "allowance"]) $("#sal-err-" + k).textContent = errs[k] || "";
+  for (const k of ["base_salary", "allowance", "salary_from"]) $("#sal-err-" + k).textContent = errs[k] || "";
   if (Object.keys(errs).length) return;
   try {
-    await api("/employees/" + salaryEmp, jsonOpts("PUT", { base_salary: +d.base_salary, allowance: +d.allowance || 0 }));
-    $("#salary-dialog").close(); toast("Đã lưu lương"); reloadPayroll();
+    await api("/employees/" + salaryEmp, jsonOpts("PUT", { base_salary: +d.base_salary, allowance: +d.allowance || 0, salary_from: d.salary_from }));
+    $("#salary-dialog").close(); toast(`Đã lưu lương, áp dụng từ tháng ${d.salary_from.slice(5)}/${d.salary_from.slice(0, 4)}`); reloadPayroll();
   } catch (e) { toast("Lỗi: " + e.message); }
 };
 

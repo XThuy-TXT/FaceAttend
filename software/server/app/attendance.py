@@ -239,7 +239,9 @@ class AttendanceService:
                 continue
             if kind == "OUT":
                 if sess["in_start"] <= now <= sess["out_end"]:
-                    return self._rejected("not_checked_in", sh, ts=now.isoformat(), day=sess["day_str"])
+                    past_half = now - sess["start_dt"] > (sess["end_dt"] - sess["start_dt"]) / 2
+                    return self._rejected("not_checked_in", sh, ts=now.isoformat(), day=sess["day_str"],
+                                          missed_in=past_half, shift_over=now > sess["end_dt"])
                 continue
             if sess["in_start"] <= now <= sess["end_dt"]:
                 dur_min = max(1, int((sess["end_dt"] - sess["start_dt"]).total_seconds() // 60))
@@ -328,10 +330,23 @@ class AttendanceService:
             rec["shift_name"] = sh["name"]
             return rec
 
+        # Vừa hết ca mà ca đó chưa có lượt nào: gần như chắc là quên vào ca, nhắc ghi bù thay vì báo ngoài giờ
+        for sess in sessions:
+            sh = sess["shift"]
+            if sess["end_dt"] < now <= sess["out_end"] and self._is_expected(emp_id, sess["day_str"], sh.get("id")) \
+                    and not self.db.list_attendance_for_shift(emp_id, sess["day_str"], sh.get("id")):
+                return self._rejected("not_checked_in", sh, ts=now.isoformat(), day=sess["day_str"],
+                                      missed_in=True, shift_over=True)
+
         # Ngoài cửa sổ ca cho phép
         upcoming = [s for s in sessions if s["start_dt"] > now]
         nxt = upcoming[0]["shift"]["label"] if upcoming else ""
         return self._rejected("outside_shift_window", None, duplicate=False, next_shift=nxt, ts=now.isoformat())
+
+    def _is_expected(self, emp_id: int, day: str, shift_id: int | None) -> bool:
+        """Ca này người đó có phải đi làm không (không phải cuối tuần, ngày lễ, ngày nghỉ phép)."""
+        return not self.expected_resolver or any(
+            s.get("id") == shift_id for s in self.expected_resolver(self.db.get_employee(emp_id), day))
 
     def _record_manual_kind(self, emp_id: int, now: datetime, sessions: list[dict], kind: str,
                             device_id: str, score: float) -> dict:

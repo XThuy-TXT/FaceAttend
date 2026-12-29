@@ -89,11 +89,24 @@
     if (!res.recognized) return { text: "Không nhận ra (điểm " + (res.score || 0).toFixed(2) + ")", tone: "err" };
     const a = res.attendance || {};
     if (res.door_opened && !a.recorded) {
+      if (a.reason === "already_checked_out") {
+        return { text: `${res.employee.name} – đã kết thúc ca này rồi, đã mở cửa, không ghi thêm công`, tone: "ok" };
+      }
+      if (a.reason === "not_checked_in") {
+        return {
+          text: `${res.employee.name} – đã mở cửa nhưng chưa ghi công: chưa chấm vào ca (${a.shift || ""}). ` +
+            (a.shift_over ? "Ca đã hết, hãy báo quản trị viên ghi bù" : a.missed_in ? 'Quên chấm thì báo quản trị viên ghi bù, vừa mới đến thì chọn "Vào ca"' : 'Hãy chọn "Vào ca" trước'),
+          tone: "warn",
+        };
+      }
       return { text: `${res.employee.name} – đang trong ca (${a.shift || ""}), đã mở cửa, không ghi thêm công`, tone: "ok" };
+    }
+    if (a.shift_over) {
+      return { text: `${res.employee.name} – ca đã hết (${a.shift || ""}) mà chưa chấm vào ca, hãy báo quản trị viên ghi bù`, tone: "warn" };
     }
     if (a.missed_in) {
       return {
-        text: `${res.employee.name} – chưa chấm vào ca (${a.shift || ""}) mà đã quá nửa ca. Quên chấm thì báo quản trị viên ghi bù, vừa mới đến thì chọn "Vào ca"`,
+        text: `${res.employee.name} – chưa chấm vào ca (${a.shift || ""}) mà ca đã quá nửa. Quên chấm thì báo quản trị viên ghi bù, vừa mới đến thì chọn "Vào ca"`,
         tone: "warn",
       };
     }
@@ -200,6 +213,7 @@
     const e = {}, isMoney = (v) => /^\d{1,12}$/.test(String(v == null ? "" : v).trim());
     if (!isMoney(s.base_salary)) e.base_salary = "Nhập số tiền nguyên, không âm";
     if (s.allowance !== "" && s.allowance != null && !isMoney(s.allowance)) e.allowance = "Nhập số tiền nguyên, không âm";
+    if (s.salary_from !== undefined && !/^\d{4}-(0[1-9]|1[0-2])$/.test(s.salary_from)) e.salary_from = "Chọn tháng áp dụng";
     return e;
   }
   /* Hồ sơ còn thiếu bước nào trong luồng quản lý nhân viên (người đã nghỉ thì không nhắc). */

@@ -33,6 +33,7 @@ Tài khoản tạo tự động: `admin / admin123` ở lần chạy đầu; m�
 | FR-19 | Đơn nghỉ: phép năm, ốm (có lương), việc riêng, không lương (không lương); kiểm tra trùng ngày, quá số phép, ngày cuối tuần | App, PWA, Web |
 | FR-20 | Duyệt / từ chối đơn (không tự duyệt đơn của mình); ngày nghỉ được duyệt không tính là vắng | Web, Desktop |
 | FR-21 | Bảng lương tháng + phiếu lương cá nhân + xuất CSV | Web, Desktop, App, PWA |
+| FR-25 | Danh sách ngày lễ nghỉ hưởng nguyên lương: ngày dương lịch cố định có sẵn, quản trị viên thêm Tết, Giỗ Tổ, nghỉ bù | Web, Desktop |
 | FR-22 | Khu vực cửa: gắn trạm, yêu cầu PIN / khuôn mặt / trong giờ ca, danh sách người được vào; cửa chính quẹt thẻ = chấm công | Web |
 | FR-23 | Trạm phần cứng: đọc thẻ RFID, nhập PIN, hiện kết quả trên OLED, mở khoá 5 giây, còi, báo động cửa bị mở trái phép | Wokwi, trạm ảo |
 | FR-24 | Nhật ký ra vào + cảnh báo IoT (`access`, `access_alert`, `door_forced`, `leave_request`) | Web, Desktop, ThingsBoard |
@@ -45,8 +46,7 @@ Tài khoản tạo tự động: `admin / admin123` ở lần chạy đầu; m�
 
 ## Ngoài phạm vi (ghi rõ để người sau không hiểu nhầm)
 - Bảng lương **minh hoạ cho đề tài**: chưa trừ BHXH/BHYT/BHTN, thuế TNCN, chưa có tăng ca. Công thức ở tài liệu thiết kế, sửa trong `server/app/hr.py`.
-- Chưa có ca qua đêm (ví dụ 22:00–06:00).
-- Không có ngày lễ: chỉ T7, CN là ngày nghỉ.
+- Đi làm ngày lễ, cuối tuần (khi được xếp ca) tính thêm một công, chưa nhân hệ số 200% hay 300%.
 
 ## Ảnh màn hình
 | Màn hình | Ảnh |

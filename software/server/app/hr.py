@@ -18,6 +18,12 @@ DEFAULT_SHIFTS = [
 ]
 
 
+# Ngày lễ dương lịch cố định, tự có trong danh sách. Tết Nguyên đán, Giỗ Tổ (âm lịch), ngày nghỉ liền kề 2/9
+# và ngày nghỉ bù thay đổi theo năm, quản trị viên tự thêm.
+FIXED_HOLIDAYS = [("01-01", "Tết Dương lịch"), ("04-30", "Ngày Giải phóng miền Nam"),
+                  ("05-01", "Ngày Quốc tế Lao động"), ("09-02", "Quốc khánh"), ("11-24", "Ngày Văn hoá Việt Nam")]
+
+
 def shift_is_overnight(start_min: int, end_min: int) -> bool:
     return end_min < start_min
 
@@ -62,6 +68,7 @@ class HRService:
     def __init__(self, db: Database, default_shift: tuple[int, int, int]):
         self.db = db
         self.default_shift = default_shift  # (start_min, end_min, grace)
+        self._holidays: dict[str, str] | None = None  # {ngày: tên}, đọc lại sau mỗi lần sửa danh sách
         self.late_penalty = int(os.environ.get("FA_LATE_PENALTY", "1000"))  # VND / phút muộn
 
     # ================= phòng ban =================
@@ -281,10 +288,86 @@ class HRService:
         r = self.db.row("SELECT * FROM shifts WHERE id=?", (shift_id,)) if shift_id is not None else None
         return self._shift_dict(r) if r else None
 
+    # ================= ngày lễ =================
+    def holidays(self) -> dict[str, str]:
+        if self._holidays is None:
+            self._holidays = {r["day"]: r["name"] for r in self.db.rows("SELECT * FROM holidays ORDER BY day")}
+        return self._holidays
+
+    def ensure_fixed_holidays(self, today: date | None = None) -> None:
+        """Thêm sẵn ngày lễ cố định của năm nay và năm sau, mỗi năm một lần (xoá rồi thì không tạo lại).
+        Chỉ thêm ngày chưa tới, để bảng lương đã tính không đổi."""
+        today = today or date.today()
+        for year in (today.year, today.year + 1):
+            if self.db.get_meta(f"holidays_{year}"):
+                continue
+            for md, name in FIXED_HOLIDAYS:
+                if f"{year}-{md}" > today.isoformat():
+                    self.db.q("INSERT OR IGNORE INTO holidays(day,name) VALUES (?,?)", (f"{year}-{md}", name))
+            self.db.set_meta(f"holidays_{year}", "1")
+        self._holidays = None
+
+    def list_holidays(self, year: int) -> list[dict]:
+        return [{"day": d, "name": n} for d, n in self.holidays().items() if d.startswith(f"{year:04d}-")]
+
+    def add_holidays(self, name: str, day_from: str, day_to: str = "") -> list[dict]:
+        name = name.strip()
+        if not name:
+            raise HRError(422, "Tên ngày lễ không được trống")
+        try:
+            d1 = date.fromisoformat(day_from)
+            d2 = date.fromisoformat(day_to) if day_to else d1
+        except ValueError:
+            raise HRError(422, "Ngày phải có dạng YYYY-MM-DD") from None
+        if not 0 <= (d2 - d1).days <= 30:
+            raise HRError(422, "Ngày kết thúc phải từ ngày bắt đầu trở đi, mỗi lần thêm tối đa 31 ngày")
+        days = [(d1 + timedelta(days=i)).isoformat() for i in range((d2 - d1).days + 1)]
+        for day in days:
+            self.db.q("INSERT INTO holidays(day,name) VALUES (?,?) ON CONFLICT(day) DO UPDATE SET name=excluded.name",
+                      (day, name))
+        self._holidays = None
+        return [{"day": d, "name": name} for d in days]
+
+    def delete_holiday(self, day: str) -> bool:
+        gone = self.db.q("DELETE FROM holidays WHERE day=?", (day,)).rowcount > 0
+        self._holidays = None
+        return gone
+
+    # ================= ngày công =================
+    def shift_credit(self, day: str, shift_id: int | None, in_ts: str | None, out_ts: str | None) -> float:
+        """Công của một ca: 1, hoặc 0.5 khi thời gian làm trong giờ ca chưa được nửa ca.
+        Chưa có lượt ra thì chưa biết làm bao lâu, tạm tính đủ (đã có nhãn "Thiếu giờ ra")."""
+        if not in_ts:
+            return 0
+        if not out_ts:
+            return 1
+        s = self.shift_by_id(shift_id)
+        start, end = shift_bounds(date.fromisoformat(day), *((s["start"], s["end"]) if s else self.default_shift[:2]))
+        worked = min(end, datetime.fromisoformat(out_ts)) - max(start, datetime.fromisoformat(in_ts))
+        return 0.5 if worked < (end - start) / 2 else 1
+
+    def work_credits(self, emp_id: int, d1: date, d2: date) -> tuple[dict[str, float], int]:
+        """({ngày đi làm: số công}, số ngày đi làm vào cuối tuần hoặc ngày lễ mà chưa được xếp ca, không tính công).
+        Mỗi ngày nhiều nhất một công."""
+        shifts: dict[tuple, dict] = {}
+        for r in self.db.rows("SELECT day, shift_id, kind, ts FROM attendance WHERE employee_id=? AND day>=? AND day<=? "
+                              "ORDER BY ts", (emp_id, d1.isoformat(), d2.isoformat())):
+            s = shifts.setdefault((r["day"], r["shift_id"]), {})
+            if r["kind"] == "OUT" or "IN" not in s:
+                s[r["kind"]] = r["ts"]
+        days: dict[str, float] = {}
+        for (day, shift_id), s in shifts.items():
+            if "IN" in s:
+                days[day] = min(1, days.get(day, 0) + self.shift_credit(day, shift_id, s["IN"], s.get("OUT")))
+        extra = [d for d in days if not self.is_workday(emp_id, date.fromisoformat(d))]
+        for d in extra:
+            del days[d]
+        return days, len(extra)
+
     # ================= ngày phải đi làm =================
     def is_workday(self, emp_id: int, d: date) -> bool:
-        """Thứ 2 đến thứ 6, hoặc ngày cuối tuần được xếp ca riêng."""
-        return d.weekday() < 5 or bool(self.db.row(
+        """Thứ 2 đến thứ 6 trừ ngày lễ, hoặc ngày nghỉ được quản trị viên xếp ca riêng."""
+        return (d.weekday() < 5 and d.isoformat() not in self.holidays()) or bool(self.db.row(
             "SELECT 1 FROM shift_overrides WHERE employee_id=? AND day=?", (emp_id, d.isoformat())))
 
     def work_days(self, emp_id: int, d1: date, d2: date) -> list[date]:
@@ -342,7 +425,8 @@ class HRService:
                 row["days"].append({"day": d, "shift": label, "shift_id": shs[0]["id"],
                                     "shift_ids": [s["id"] for s in shs],
                                     "leave": leave["type"] if leave else None,
-                                    "weekend": (d0 + timedelta(days=i)).weekday() >= 5, "override": bool(ov)})
+                                    "weekend": (d0 + timedelta(days=i)).weekday() >= 5,
+                                    "holiday": self.holidays().get(d), "override": bool(ov)})
             out.append(row)
         return out
 
@@ -370,12 +454,13 @@ class HRService:
             d = d1 + timedelta(days=n)
             day, done = d.isoformat(), records.get(d.isoformat(), {})
             override = bool(self.db.row("SELECT 1 FROM shift_overrides WHERE employee_id=? AND day=?", (emp_id, day)))
-            weekend = d.weekday() >= 5 and not override
-            leave = None if weekend else self.leave_on(emp_id, day)
+            holiday = None if override else self.holidays().get(day)
+            weekend = d.weekday() >= 5 and not override and not holiday
+            leave = None if weekend or holiday else self.leave_on(emp_id, day)
             planned = self.shifts_for(emp_id, day)
             ids = {s["id"] for s in planned}
             # Ngày nghỉ, hoặc ngày cũ chấm theo ca khác ca đang gán: chỉ hiện ca đã chấm, không báo thiếu.
-            if weekend or leave or day < joined or (left and day >= left) or set(done) - ids:
+            if weekend or holiday or leave or day < joined or (left and day >= left) or set(done) - ids:
                 planned = [s for s in planned if s["id"] in done]
             planned += [shifts.get(i) or {"id": i, "name": "Ca đã xoá", "start": 0, "end": 0, "start_str": "", "end_str": "",
                                           "overnight": False} for i in done if i not in ids]
@@ -392,8 +477,9 @@ class HRService:
                         "state": "MISSING" if late else "UPCOMING"}
                 item.update(done.get(s["id"], {}))
                 items.append(item)
-            out.append({"day": day, "weekend": weekend, "leave": leave["type"] if leave else None,
-                        "override": override, "shifts": items})
+            # App hiện nguyên văn "Nghỉ: <leave>" khi không phải mã loại phép, nên tên ngày lễ đi cùng trường này
+            out.append({"day": day, "weekend": weekend, "leave": holiday or (leave["type"] if leave else None),
+                        "holiday": holiday, "override": override, "shifts": items})
         return out
 
     # ================= nghỉ phép =================
@@ -433,7 +519,7 @@ class HRService:
         work = self.work_days(emp_id, d1, d2)
         days = len(work)
         if days == 0:
-            raise HRError(422, "Khoảng ngày này toàn thứ 7, chủ nhật")
+            raise HRError(422, "Khoảng ngày này toàn ngày nghỉ (cuối tuần hoặc ngày lễ)")
         if self.db.row("SELECT id FROM leave_requests WHERE employee_id=? AND status IN ('PENDING','APPROVED') "
                        "AND day_from<=? AND day_to>=?", (emp_id, day_to, day_from)):
             raise HRError(409, "Trùng với một đơn nghỉ khác")
@@ -509,7 +595,7 @@ class HRService:
             raise HRError(409, "Nhân viên đang có đơn xin nghỉ chờ duyệt trùng ngày, hãy duyệt hoặc từ chối đơn đó")
         days = len(self.work_days(emp_id, d1, d2))
         if days == 0:
-            raise HRError(422, "Khoảng ngày này toàn thứ 7, chủ nhật, không cần ghi nghỉ")
+            raise HRError(422, "Khoảng ngày này toàn ngày nghỉ (cuối tuần hoặc ngày lễ), không cần ghi nghỉ")
         now = now_iso()
         cur = self.db.q(
             "INSERT INTO leave_requests(employee_id,type,day_from,day_to,days,reason,status,approver_id,created_at,decided_at) "
@@ -541,9 +627,11 @@ class HRService:
     # ================= bảng lương =================
     def payroll(self, month: str, today: date | None = None, employee_id: int | None = None,
                 department: str | None = None) -> list[dict]:
-        """Lương tháng = lương ngày × (ngày công + phép có lương) + phụ cấp − phạt đi muộn.
-        Lương ngày = lương cơ bản / số ngày làm việc chuẩn của tháng (thứ 2 - thứ 6).
-        Một lượt vào ca = một ngày công; ca thiếu lượt kết thúc được đếm ở missing_out để quản trị viên xem lại.
+        """Lương tháng = lương ngày × ngày hưởng lương + phụ cấp theo ngày hưởng lương − phạt đi muộn.
+        Ngày hưởng lương = ngày công + phép có lương + ngày lễ. Lương ngày = lương cơ bản / ngày công chuẩn
+        (số ngày thứ 2 - thứ 6 của tháng, gồm cả ngày lễ). Phụ cấp nhiều nhất bằng mức tháng.
+        Làm dưới nửa ca = nửa công, khi đó không phạt đi muộn thêm. Cuối tuần, ngày lễ chỉ tính công khi được xếp ca.
+        Mức lương lấy theo tháng (salary_history). Ca thiếu lượt kết thúc được đếm ở missing_out để quản trị viên xem lại.
         Người đã nghỉ việc vẫn có tên ở những tháng họ có công hoặc phép có lương."""
         d1, d2 = month_range(month)
         # Hôm nay chỉ tính vắng khi ca đã hết; xem theo ngày cụ thể thì tính trọn ngày đó
@@ -565,11 +653,19 @@ class HRService:
             outs = {(r["day"], r["shift_id"]) for r in recs if r["kind"] == "OUT"}
             missing_out = sum(1 for k in {(r["day"], r["shift_id"]) for r in att} - outs if self.out_overdue(*k, now))
             present = {a["day"] for a in att}
-            late_min = sum(a["minutes_off"] for a in att if a["status"] == "LATE")
+            credits, unscheduled = self.work_credits(e["id"], d1, d2)
+            worked = sum(credits.values())
+            late_min = sum(a["minutes_off"] for a in att if a["status"] == "LATE" and credits.get(a["day"]) == 1)
             leaves = {d: t for d, t in self.leave_days_in(e["id"], d1, d2).items() if not left or d < left}
             paid_leave = sum(1 for d, t in leaves.items() if t in PAID_LEAVE and d not in present)
             unpaid_leave = sum(1 for d, t in leaves.items() if t not in PAID_LEAVE and d not in present)
-            if left and not present and not paid_leave:
+            holidays = 0
+            for d in self.holidays():
+                if d1.isoformat() <= d <= upto.isoformat() and joined <= d and (not left or d < left) \
+                        and date.fromisoformat(d).weekday() < 5:
+                    lv = self.leave_on(e["id"], d)  # đang nghỉ không lương thì ngày lễ cũng không có lương
+                    holidays += not lv or lv["type"] in PAID_LEAVE
+            if left and not present and not paid_leave and not holidays:
                 continue
             absent = 0
             for d in self.work_days(e["id"], d1, upto):
@@ -577,15 +673,18 @@ class HRService:
                     continue
                 ends = [shift_bounds(d, s["start"], s["end"])[1] for s in self.expected_shifts(e, d.isoformat(), span)]
                 absent += bool(ends) and max(ends) < now
-            base = int(e["base_salary"] or 0)
-            daily = base / standard if standard else 0
-            gross = daily * (len(present) + paid_leave) + int(e["allowance"] or 0)
+            pay = self.db.salary_on(e["id"], month)
+            base, daily = pay["base_salary"], pay["base_salary"] / standard
+            paid_days = worked + paid_leave + holidays
+            allowance = round(pay["allowance"] * min(1, paid_days / standard))
             penalty = late_min * self.late_penalty
-            net = max(0, round((gross - penalty) / 1000) * 1000)
+            net = max(0, round((daily * paid_days + allowance - penalty) / 1000) * 1000)
             out.append({"employee_id": e["id"], "code": e["code"], "name": e["name"], "department": e["department"],
-                        "standard_days": standard, "days_present": len(present), "paid_leave": paid_leave,
+                        "standard_days": standard, "days_present": worked, "paid_leave": paid_leave + holidays,
+                        "holidays": holidays, "half_days": sum(1 for c in credits.values() if c < 1),
+                        "unscheduled_days": unscheduled,
                         "unpaid_leave": unpaid_leave, "absent": absent, "late_minutes": late_min,
-                        "base_salary": base, "allowance": int(e["allowance"] or 0), "daily_rate": round(daily),
+                        "base_salary": base, "allowance": allowance, "allowance_full": pay["allowance"], "daily_rate": round(daily),
                         "late_penalty": penalty, "net_salary": net, "missing_out": missing_out})
         return out
 

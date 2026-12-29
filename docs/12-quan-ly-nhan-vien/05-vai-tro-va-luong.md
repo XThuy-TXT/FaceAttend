@@ -44,12 +44,12 @@ flowchart TD
 |---|---|---|---|
 | 1 | Quản trị viên | Website → Nhân viên → Thêm nhân viên | Có hồ sơ và tài khoản App (tên đăng nhập là mã nhân viên) |
 | 2 | Quản trị viên | Cửa sổ quét mặt tự mở sau khi lưu | Chấm công được bằng khuôn mặt |
-| 3 | Quản trị viên | Website → Bảng lương → nhập lương | Tính được lương |
+| 3 | Quản trị viên | Website → Bảng lương → Sửa lương, chọn tháng áp dụng | Tính được lương |
 | 4 | Nhân viên | App → Tài khoản | Mật khẩu riêng |
 | 5 | Nhân viên | Máy chấm công (Website Kiosk, Desktop, trạm cửa) | Bản ghi vào ca, kết thúc ca; muộn hoặc về sớm tính theo ca |
 | 6 | Nhân viên, trưởng phòng | App → Xin nghỉ | Đơn ở trạng thái Chờ duyệt |
 | 7 | Trưởng phòng, hoặc quản trị viên | App → Duyệt nghỉ, hoặc Website → Duyệt đơn nghỉ | Ngày nghỉ được duyệt không tính vắng; lịch ca hiện "Nghỉ" |
-| 8 | Quản trị viên, nhân viên | Website → Bảng lương; App → Lương | Lương theo ngày công, phép có lương, phụ cấp, phút muộn |
+| 8 | Quản trị viên, nhân viên | Website → Bảng lương; App → Lương | Lương và phụ cấp theo ngày công, phép có lương, ngày lễ; trừ phút muộn |
 | 9 | Quản trị viên | Website → Nhân viên → Sửa: Hợp đồng "Đã nghỉ việc", Trạng thái "Nghỉ" | Không đăng nhập, không chấm công được nữa |
 
 Trang Nhân viên trên Website có sẵn mục "Luồng quản lý nhân viên" và ghi "Còn thiếu: …" dưới tên người chưa làm xong bước 1 đến 3.

@@ -28,6 +28,8 @@ Thiết kế giữ nguyên nguyên tắc ADR-004: **một API cho mọi giao di�
 | `departments` | `name` UNIQUE, `manager_id` |
 | `shifts` | `name, start, end` (phút trong ngày), `grace` |
 | `shift_overrides` | `(employee_id, day)` khoá chính, `shift_id` |
+| `salary_history` | `(employee_id, month_from)` khoá chính, `base_salary, allowance` |
+| `holidays` | `day` khoá chính, `name` |
 | `leave_requests` | `type, day_from, day_to, days, reason, status, approver_id, note, created_at, decided_at` |
 | `zones` | `name, device_id, camera_id, require_face, require_pin, only_in_shift, is_entrance, all_staff` |
 | `zone_permissions` | `(zone_id, employee_id)` |
@@ -59,19 +61,28 @@ Thiết kế giữ nguyên nguyên tắc ADR-004: **một API cho mọi giao di�
 Thứ tự ưu tiên để xác định ca của một người trong một ngày: **đổi ca riêng ngày đó → ca mặc định của người đó → giờ chung của công ty** (`FA_SHIFT_START/END/GRACE`). Ca được lưu bằng phút trong ngày, và bắt buộc `start < end` (chưa hỗ trợ ca qua đêm).
 
 ## Nghỉ phép
-- Số ngày tính bằng ngày T2–T6 trong khoảng, cộng ngày cuối tuần được xếp ca riêng (`work_days`). Đơn vắt qua hai năm thì mỗi năm trừ phần của mình; ngày có đi làm thì không mất phép.
+- Số ngày tính bằng ngày T2–T6 trừ ngày lễ trong khoảng, cộng ngày nghỉ được xếp ca riêng (`work_days`). Đơn vắt qua hai năm thì mỗi năm trừ phần của mình; ngày có đi làm thì không mất phép.
 - Không ghi nghỉ thủ công và không duyệt đơn nếu trùng ngày nghỉ khác, để không trừ phép hai lần.
-- Từ chối khi: loại sai, ngày ngược, toàn cuối tuần, **trùng** một đơn đang chờ hoặc đã duyệt (409), phép năm vượt số còn lại (tính cả đơn đang chờ).
+- Từ chối khi: loại sai, ngày ngược, toàn ngày nghỉ, **trùng** một đơn đang chờ hoặc đã duyệt (409), phép năm vượt số còn lại (tính cả đơn đang chờ).
 - Trạng thái: `PENDING → APPROVED | REJECTED`. Người gửi có thể huỷ khi còn `PENDING` (thành `CANCELLED`).
 - Phép năm và ốm **có lương**; việc riêng và không lương thì không.
 
 ## Bảng lương
 ```
-standard_days = số ngày T2–T6 của tháng
-daily_rate    = base_salary / standard_days
-net_salary    = làm_tròn_nghìn( daily_rate × (days_present + paid_leave) + allowance − late_minutes × FA_LATE_PENALTY )
+standard_days = số ngày T2–T6 của tháng (gồm cả ngày lễ)
+paid_days     = ngày công + phép có lương + ngày lễ rơi vào T2–T6
+net_salary    = làm_tròn_nghìn( base_salary / standard_days × paid_days
+                                + allowance × min(1, paid_days / standard_days)
+                                − late_minutes × FA_LATE_PENALTY )
 ```
-`FA_LATE_PENALTY` mặc định 1 000 đ/phút. Với tháng đang chạy, cột "vắng" chỉ đếm từ ngày vào làm tới các ca đã hết. Một lượt vào ca là một ngày công; `missing_out` đếm các ca thiếu lượt kết thúc. Người đã nghỉ việc vẫn có tên ở tháng họ có công. Ví dụ đã kiểm thử: lương 22 000 000, tháng 12/2026 có 23 ngày chuẩn, đi làm 3 ngày (muộn 20 phút), nghỉ phép năm 2 ngày, phụ cấp 1 000 000 → 22 000 000/23 × 5 + 1 000 000 − 20 000 = **5 763 000 đ**.
+- **Ngày công** (`work_credits`): một ca là 1 công; thời gian làm trong giờ ca chưa được nửa ca thì 0,5 công. Mỗi ngày nhiều nhất 1 công. Ca chưa có lượt kết thúc tạm tính 1 công và được đếm ở `missing_out`.
+- **Phạt muộn:** `FA_LATE_PENALTY` mặc định 1 000 đ/phút. Ngày chỉ tính nửa công thì không phạt muộn thêm.
+- **Cuối tuần, ngày lễ:** chỉ tính công khi quản trị viên đã xếp ca ngày đó ở Lịch tuần (xếp sau cũng được). Chưa xếp thì đếm ở `unscheduled_days`.
+- **Ngày lễ** (bảng `holidays`): hưởng nguyên lương, không tính vắng, không trừ phép; người đang nghỉ không lương thì không hưởng. Mỗi năm server tự thêm 1/1, 30/4, 1/5, 2/9, 24/11; quản trị viên thêm Tết Nguyên đán, Giỗ Tổ, ngày liền kề 2/9 và nghỉ bù.
+- **Mức lương theo tháng** (bảng `salary_history`): đổi lương từ tháng nào thì các tháng trước giữ mức cũ. Người chưa từng nhập lương thì mức đầu tiên dùng cho mọi tháng.
+- Với tháng đang chạy, cột "vắng" chỉ đếm từ ngày vào làm tới các ca đã hết. Người đã nghỉ việc vẫn có tên ở tháng họ có công.
+
+Ví dụ đã kiểm thử: lương 22 000 000, phụ cấp 1 000 000, tháng 12/2026 có 23 ngày chuẩn, đi làm 3 ngày (muộn 20 phút), nghỉ phép năm 2 ngày → 23 000 000/23 × 5 − 20 000 = **4 980 000 đ**.
 
 ## Kiểm soát ra vào: quyết định của `AccessService.scan`
 ```
