@@ -54,12 +54,33 @@ def test_format_result_start_and_end_of_shift():
 
 
 def test_employee_row():
-    assert employee_row({"code": "A", "name": "B", "faces": 2, "active": 0}) == ("A", "B", "", "", 2, "Nghỉ")
+    assert employee_row({"code": "A", "name": "B", "faces": 2, "active": 0}) == ("A", "B", "", "", "–", "–", 2, "Nghỉ")
+    row = employee_row({"code": "A", "name": "B", "role": "MANAGER", "rfid_uid": "01:02:03:04", "active": 1})
+    assert row[4:6] == ("Trưởng phòng", "01:02:03:04") and row[-1] == "Đang làm"
+    # Hợp đồng RESIGNED thì server đã chặn đăng nhập và quẹt thẻ, dù cột active vẫn là 1
+    assert employee_row({"code": "A", "name": "B", "active": 1, "contract_type": "RESIGNED"})[-1] == "Đã nghỉ việc"
+
+
+def test_account_label():
+    from faceattend_desktop.logic import account_label
+    assert "chưa có" in account_label({"name": "An", "username": None})
+    assert account_label({"name": "An", "username": "NV1", "active": 1}) == "An: tài khoản App NV1"
+    assert "đã khoá" in account_label({"name": "An", "username": "NV1", "active": 1, "contract_type": "RESIGNED"})
+
+
+def test_normalize_uid():
+    from faceattend_desktop.logic import normalize_uid
+    for raw in ("01:02:03:04", "1:2:3:4", "01-02-03-04", "01020304", " 01 02 03 04 "):
+        assert normalize_uid(raw) == "01:02:03:04"
+    assert normalize_uid("c0ffee99") == "C0:FF:EE:99"
+    for bad in ("", "xyz", "01:02", "01:02:03:GG", "0102030"):
+        assert normalize_uid(bad) == ""
 
 
 def test_validate_employee():
-    assert validate_employee({"code": "A", "name": "B"}) == {}
+    assert validate_employee({"code": "NV1", "name": "B", "rfid_uid": "", "phone": "0901 234 567"}) == {}
     assert set(validate_employee({"code": "", "name": "", "email": "x@y"})) == {"code", "name", "email"}
+    assert set(validate_employee({"code": "Mã 1", "name": "B", "phone": "12", "rfid_uid": "zz"})) == {"code", "phone", "rfid_uid"}
 
 
 def test_scale_to_fit():
@@ -78,7 +99,10 @@ def test_money_and_rows():
     assert payroll_row(p)[-2:] == ("-5.000", "21.995.000")
     a = {"ts": "2026-12-14T08:00:01", "zone": "Cửa chính", "name": None, "uid": "AA:BB", "method": "RFID",
          "result": "FORCED", "reason": ""}
-    assert access_row(a)[0] == "2026-12-14 08:00:01" and access_row(a)[2] == "?" and access_row(a)[5] == "CẠY CỬA"
+    assert access_row(a)[0] == "2026-12-14 08:00:01" and access_row(a)[5] == "Cửa bị cạy"
+    assert access_row(a)[2] == "Thẻ lạ" and access_row({**a, "uid": ""})[2] == "Cảm biến cửa"
+    assert access_row({**a, "name": "An", "code": "NV1"})[2] == "An (NV1)"
+    assert access_row({**a, "method": "REMOTE"})[2] == "Mở từ xa"
 
 
 def test_login_error_by_role():
@@ -177,3 +201,24 @@ def test_refused_and_keep_last_result():
     assert not keep_last_result(last, rep, "OUT", 5) and not keep_last_result(last, rep, "AUTO", 10)
     assert not keep_last_result(last, {**rep, "employee": {"id": 2}}, "AUTO", 5)
     assert not keep_last_result(None, rep, "AUTO", 5)
+
+
+def test_overview_rows_match_web():
+    from faceattend_desktop.logic import overview_row, overview_status, overview_summary, overview_tag, report_row
+    g = {"day": "2026-12-28", "code": "NV1", "name": "An", "department": "Kỹ thuật", "shift_name": "Ca sáng",
+         "in": "2026-12-28T08:12:00", "out": "2026-12-28T11:30:00", "hours": 3.3, "status": "LATE",
+         "minutes_late": 12, "minutes_early": 30, "edits": [{"kind": "OUT", "by": "admin"}]}
+    assert overview_row(g) == ("28/12/2026", "NV1", "An", "Kỹ thuật", "Ca sáng", "08:12", "11:30 (đã sửa)", 3.3,
+                               "Đi muộn 12 phút · Về sớm 30 phút")
+    absent = {**g, "status": "ABSENT", "in": None, "out": None, "hours": 0.0, "minutes_late": 0, "minutes_early": 0, "edits": []}
+    assert overview_row(absent)[5:] == ("–", "–", "–", "Vắng không phép")
+    leave = {**absent, "status": "LEAVE", "leave_id": 3, "leave_type": "ANNUAL"}
+    assert overview_status(leave) == "Nghỉ có phép (Phép năm)"
+    # Có lượt ra về sớm nhưng thiếu lượt vào: không lặp chữ "Về sớm"
+    assert overview_status({**g, "status": "EARLY_LEAVE", "minutes_late": 0}) == "Về sớm 30 phút"
+    assert [overview_tag(x) for x in (g, absent, leave, {**absent, "status": "ON_TIME"})] == ["warn", "err", "info", ""]
+    assert overview_summary([g, absent, leave]) == "3 dòng · Đi muộn: 1 · Về sớm: 1 · Vắng không phép: 1 · Nghỉ có phép: 1"
+    r = {"code": "NV1", "name": "An", "department": "", "days_present": 20, "leave_days": 1, "late_count": 5,
+         "late_minutes": 40, "early_leave_count": 0}
+    assert report_row(r)[4] == 1 and report_row(r)[-1] == "75%"
+    assert report_row({**r, "days_present": 0})[-1] == "–"

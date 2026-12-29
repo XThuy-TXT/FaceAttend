@@ -120,3 +120,12 @@ def test_login_sets_bearer_token():
         assert c.decide_leave(7, False, "Bận")["status"] == "REJECTED"
     finally:
         srv.shutdown()
+
+
+def test_reset_password_and_overview_paths(monkeypatch):
+    c, sent = ApiClient(), []
+    monkeypatch.setattr(c, "_req", lambda m, p, params=None, **_: sent.append((m, p, params)) or {"password": "123456"})
+    assert c.reset_app_password(3) == "123456"
+    c.attendance_overview("2026-12-01", "2026-12-28", None, "LATE")
+    assert sent[0][:2] == ("POST", "/employees/3/reset-password")
+    assert sent[1][1] == "/attendance/overview" and sent[1][2]["status"] == "LATE"

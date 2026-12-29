@@ -98,6 +98,10 @@ class ApiClient:
     def update_employee(self, emp_id: int, data: dict):
         return self._req("PUT", f"/employees/{emp_id}", json_body=data)
 
+    def reset_app_password(self, emp_id: int) -> str:
+        """Đưa mật khẩu App của nhân viên về mặc định, trả mật khẩu đó."""
+        return self._req("POST", f"/employees/{emp_id}/reset-password")["password"]
+
     def delete_employee(self, emp_id: int):
         return self._req("DELETE", f"/employees/{emp_id}")
 
@@ -155,6 +159,11 @@ class ApiClient:
     def attendance(self, day_from=None, day_to=None, employee_id=None, limit=500):
         return self._req("GET", "/attendance", {"day_from": day_from, "day_to": day_to,
                                                  "employee_id": employee_id, "limit": limit})
+
+    def attendance_overview(self, day_from=None, day_to=None, employee_id=None, status: str = "") -> list[dict]:
+        """Bảng công gộp theo ca (có cả vắng, nghỉ phép, số giờ), cùng API với trang Web."""
+        return self._req("GET", "/attendance/overview", {"day_from": day_from, "day_to": day_to,
+                                                          "employee_id": employee_id, "status": status})
 
     def daily(self, day=None):
         return self._req("GET", "/reports/daily", {"day": day})

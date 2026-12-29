@@ -114,6 +114,7 @@ Sử dụng bộ script có sẵn trong [`scripts/win/`](scripts/win/):
 1. Chạy **`setup.bat`** lần đầu để tạo `.venv`, cài thư viện và tải model AI.
 2. (Tùy chọn) Chạy **`seed_demo.bat`** để nạp dữ liệu mẫu.
 3. Chạy **`run_server.bat`**, **`run_wokwi_bridge.bat`** và/hoặc **`run_desktop.bat`**.
+4. (Tùy chọn) Bản Desktop `.exe` không cần cài Python: xem [cách lấy hoặc tự đóng gói](docs/01-desktop/03-trien-khai.md).
 
 ---
 

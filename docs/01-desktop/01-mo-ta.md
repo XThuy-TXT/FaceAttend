@@ -14,18 +14,20 @@ Bảo vệ, lễ tân (kiosk); nhân sự, quản trị (quản lý).
 | D-01 | Bật/tắt webcam, hiển thị hình ảnh trực tiếp (lật gương) | FR-01 |
 | D-02 | Tự gửi khung hình nhận diện mỗi 1,5 s, hiện tên và trạng thái theo màu (xanh/cam/đỏ/lam) | FR-05, FR-07 |
 | D-03 | Nhật ký các lượt quét thành công trong phiên | FR-10 |
-| D-04 | Danh sách nhân viên, tìm kiếm, thêm/sửa/xoá, kiểm tra dữ liệu nhập | FR-08 |
+| D-04 | Danh sách nhân viên (có vai trò, thẻ RFID, trạng thái đang làm / đã nghỉ việc), tìm kiếm, thêm/sửa/xoá, gán thẻ RFID, đặt lại mật khẩu App, kiểm tra dữ liệu nhập | FR-08 |
 | D-05 | Đăng ký khuôn mặt: quét trực tiếp bằng webcam có kiểm tra người thật, tự mở khi thêm nhân viên; xem và xoá từng ảnh | FR-06, FR-08 |
-| D-06 | Bảng chấm công theo khoảng ngày + nhân viên, tô màu dòng muộn/về sớm | FR-09 |
+| D-06 | Bảng chấm công theo ca như trang Web: giờ vào, giờ kết thúc, số giờ, đi muộn, về sớm, vắng, nghỉ phép; lọc theo ngày, nhân viên, trạng thái | FR-09 |
 | D-07 | Xuất CSV (mở được bằng Excel tiếng Việt) | FR-09 |
-| D-08 | Báo cáo tháng | FR-10 |
+| D-08 | Báo cáo tháng, có ngày nghỉ phép và tỉ lệ đúng giờ | FR-10 |
 | D-09 | Thanh trạng thái: người đăng nhập, phiên bản server, backend att_codec, số mẫu mặt, chế độ IoT | – |
 | D-10 | (Bản 2) Hộp đăng nhập khi mở app; chỉ quản trị viên được dùng Desktop | FR-13, FR-14 |
-| D-11 | (Bản 2) Tab *Duyệt nghỉ phép*: lọc theo trạng thái, Duyệt / Từ chối | FR-20 |
-| D-12 | (Bản 2) Tab *Bảng lương*: tính theo tháng, tổng quỹ lương, xuất CSV | FR-21 |
 | D-13 | (Bản 2) Tab *Ra vào (RFID)*: nhật ký quẹt thẻ tự làm mới 5 giây, tô đỏ lượt bị từ chối/cạy cửa | FR-24 |
 | D-14 | Tab *Thiết bị*: trạm và camera, đang kết nối hay không, cửa, khoá, lần liên lạc cuối; tự làm mới 3 giây | – |
 | D-15 | Nút *Mở cửa từ xa*: chọn trạm, hỏi lại, chờ trạm xác nhận rồi mới báo đã mở; ghi nhật ký kèm người bấm và lý do | – |
+| D-16 | Kiosk toàn màn hình (F11): ẩn các tab quản trị, luôn bật xác thực người thật, thoát phải nhập mật khẩu quản trị viên | – |
+| D-17 | Màn hình *Cài đặt*: địa chỉ máy chủ và camera, lưu lại cho lần chạy sau | – |
+
+**Chỉ có trên Web:** duyệt đơn nghỉ, bảng lương, ca làm và lịch tuần, sửa giờ chấm công, cấu hình khu vực, tài khoản quản trị viên.
 
 ## Use case tiêu biểu: chấm công tại kiosk
 1. Bảo vệ mở app, bấm **Bật camera**.

@@ -1,9 +1,11 @@
 """Logic thuần của app Desktop (không phụ thuộc Tkinter/camera) -> unit test được."""
 from __future__ import annotations
 
+import re
 import time
 
-STATUS_VI = {"ON_TIME": "Đúng giờ", "LATE": "Đi muộn", "EARLY_LEAVE": "Về sớm", "NORMAL_OUT": "Ra ca"}
+STATUS_VI = {"ON_TIME": "Đúng giờ", "LATE": "Đi muộn", "EARLY_LEAVE": "Về sớm", "NORMAL_OUT": "Ra ca",
+             "LEAVE": "Nghỉ có phép", "ABSENT": "Vắng không phép"}
 KIND_VI = {"IN": "Vào ca", "OUT": "Kết thúc ca"}
 KIND_CHOICES = (("Tự động", "AUTO"), ("Vào ca", "IN"), ("Kết thúc ca", "OUT"))
 COLORS = {"ok": "#0f6e56", "warn": "#b86e00", "err": "#b3261e", "info": "#2d5b9a"}
@@ -109,6 +111,8 @@ def format_result(res: dict | None) -> tuple[str, str]:
         if hint:
             return f"Xác thực người thật chưa đạt – {hint}", "err"
         return "Xác thực người thật chưa đạt – hãy quay nhẹ đầu theo hướng dẫn", "err"
+    if reason == "challenge_required":
+        return "Yêu cầu xác thực người thật – hãy bật ô \"Xác thực người thật\"", "warn"
     if reason == "challenge_expired":
         return "Hết giờ thử thách xác thực – đang lấy thử thách mới", "warn"
     if reason == "duplicate_face":
@@ -133,7 +137,7 @@ def format_result(res: dict | None) -> tuple[str, str]:
     if ar == "already_checked_out":
         return f"{name} – đã kết thúc ca này rồi", "info"
     if ar == "outside_shift_window":
-        return f"{name} – từ chối: ngoài giờ ca làm", "err"
+        return f"{name} – từ chối: ngoài giờ ca làm (chỉ nhận trước ca 30 phút đến hết ca)", "err"
     t = (a.get("ts") or "T")[11:16]
     if a.get("duplicate"):
         return f"{name} – đã chấm lúc {t}", "info"
@@ -185,20 +189,61 @@ def draw_face_guide_pil(pil_img, state: str = "align"):
     return composed.convert("RGB")
 
 
+ROLE_VI = {"ADMIN": "Quản trị", "MANAGER": "Trưởng phòng", "EMPLOYEE": "Nhân viên"}
+EMP_LABELS = {"code": "Mã", "name": "Họ tên", "department": "Phòng ban", "position": "Chức vụ",
+              "email": "Email", "phone": "Điện thoại", "rfid_uid": "Thẻ RFID (UID)"}
+
+
+def resigned(e: dict) -> bool:
+    return e.get("contract_type") == "RESIGNED"
+
+
+def employee_status(e: dict) -> str:
+    """Server chặn cả người bị tắt `active` lẫn người có hợp đồng RESIGNED, nên phải xét cả hai."""
+    if resigned(e):
+        return "Đã nghỉ việc"
+    return "Đang làm" if e.get("active", 1) else "Nghỉ"
+
+
 def employee_row(e: dict) -> tuple:
     return (e["code"], e["name"], e.get("department", ""), e.get("position", ""),
-            e.get("faces", 0), "Đang làm" if e.get("active", 1) else "Nghỉ")
+            ROLE_VI.get(e.get("role"), "–"), e.get("rfid_uid") or "–", e.get("faces", 0), employee_status(e))
+
+
+def account_label(e: dict) -> str:
+    """Dòng mô tả tài khoản App của nhân viên đang chọn."""
+    if not e.get("username"):
+        return f"{e['name']}: chưa có tài khoản App"
+    blocked = "" if e.get("active", 1) and not resigned(e) else " · đã khoá vì nghỉ việc"
+    return f"{e['name']}: tài khoản App {e['username']}{blocked}"
+
+
+def normalize_uid(uid: str) -> str:
+    """'1:2:3:4', '01-02-03-04', '01020304' -> '01:02:03:04'. Trả chuỗi rỗng nếu không phải mã thẻ (4, 7 hoặc 10 byte)."""
+    parts = [p for p in re.split(r"[:\-. ]+", (uid or "").strip()) if p]
+    if len(parts) == 1 and len(parts[0]) % 2 == 0:
+        parts = re.findall("..", parts[0])
+    if len(parts) not in (4, 7, 10) or not all(re.fullmatch(r"[0-9A-Fa-f]{1,2}", p) for p in parts):
+        return ""
+    return ":".join(p.upper().zfill(2) for p in parts)
 
 
 def validate_employee(data: dict) -> dict:
     errs = {}
-    if not data.get("code", "").strip():
+    code = data.get("code", "").strip()
+    if not code:
         errs["code"] = "Bắt buộc"
+    elif not re.fullmatch(r"[A-Za-z0-9_-]{2,20}", code):
+        errs["code"] = "2–20 ký tự, chỉ gồm chữ không dấu, số, - và _"
     if not data.get("name", "").strip():
         errs["name"] = "Bắt buộc"
     email = data.get("email", "")
     if email and ("@" not in email or "." not in email.split("@")[-1]):
         errs["email"] = "Email sai"
+    if data.get("phone") and not re.fullmatch(r"[0-9+ ]{8,15}", data["phone"]):
+        errs["phone"] = "Số điện thoại sai"
+    if data.get("rfid_uid") and not normalize_uid(data["rfid_uid"]):
+        errs["rfid_uid"] = "UID dạng 01:02:03:04"
     return errs
 
 
@@ -212,8 +257,8 @@ def scale_to_fit(w: int, h: int, max_w: int, max_h: int) -> tuple[int, int]:
 # ===================== v2: quản lý nhân viên =====================
 LEAVE_VI = {"ANNUAL": "Phép năm", "SICK": "Ốm", "PERSONAL": "Việc riêng", "UNPAID": "Không lương"}
 LEAVE_STATUS_VI = {"PENDING": "Chờ duyệt", "APPROVED": "Đã duyệt", "REJECTED": "Từ chối", "CANCELLED": "Đã huỷ"}
-ACCESS_VI = {"GRANTED": "Mở cửa", "DENIED": "Từ chối", "NEED_PIN": "Chờ PIN", "NEED_FACE": "Chờ mặt", "FORCED": "CẠY CỬA",
-             "PENDING": "Đang gửi lệnh", "FAILED": "Lệnh thất bại"}
+ACCESS_VI = {"GRANTED": "Mở cửa", "DENIED": "Từ chối", "NEED_PIN": "Chờ PIN", "NEED_FACE": "Chờ khuôn mặt",
+             "FORCED": "Cửa bị cạy", "CLOSED": "Cửa đóng lại", "PENDING": "Đang gửi lệnh", "FAILED": "Lệnh thất bại"}
 DESKTOP_ROLES = ("ADMIN",)
 
 
@@ -233,14 +278,32 @@ def payroll_row(p: dict) -> tuple:
             money(p["base_salary"]), money(p["allowance"]), money(-p["late_penalty"]), money(p["net_salary"]))
 
 
+def access_who(a: dict) -> str:
+    """Ai gây ra lượt này: nhân viên, lệnh từ xa, thẻ lạ, hay chỉ là cảm biến cửa."""
+    if a.get("method") == "REMOTE":
+        return "Mở từ xa"
+    if a.get("name"):
+        return f"{a['name']} ({a['code']})" if a.get("code") else a["name"]
+    return "Thẻ lạ" if a.get("uid") else "Cảm biến cửa"
+
+
 def access_row(a: dict) -> tuple:
-    return (a["ts"].replace("T", " "), a.get("zone") or a.get("device_id", ""), a.get("name") or "?",
+    return (a["ts"].replace("T", " "), a.get("zone") or a.get("device_id", ""), access_who(a),
             a.get("uid", ""), a.get("method", ""), ACCESS_VI.get(a["result"], a["result"]), a.get("reason", ""))
 
 
 DEVICE_KIND_VI = {"station": "Trạm cửa", "camera": "Camera", "other": "Khác"}
-DOOR_VI = {"OPEN": "Đang mở", "CLOSED": "Đóng"}
 RELAY_VI = {"OPEN": "Đang nhả khoá", "CLOSED": "Đang khoá"}
+
+
+def door_state(d: dict) -> str:
+    """Trạng thái cánh cửa, theo đúng cách LCD của trạm Wokwi hiển thị (MO / MO! / DONG).
+
+    Servo quay cánh cửa mở khi khoá nhả (relay) hoặc khi công tắc cửa báo mở. Chỉ xem công tắc cửa thì
+    trong 5 giây sau khi quẹt thẻ sẽ báo "Đóng" dù cánh cửa đang mở."""
+    if d.get("relay") == "OPEN":
+        return "Đang mở"
+    return {"OPEN": "Mở khi đã khoá", "CLOSED": "Đóng"}.get(d.get("door"), "Chưa rõ")
 
 
 def device_row(d: dict) -> tuple:
@@ -248,7 +311,7 @@ def device_row(d: dict) -> tuple:
     station = d.get("kind") == "station"
     return (d["id"], DEVICE_KIND_VI.get(d.get("kind"), "Khác"), d.get("zone") or "–",
             "Đang kết nối" if d.get("online") else "Mất kết nối",
-            DOOR_VI.get(d.get("door"), "Chưa rõ") if station else "–",
+            door_state(d) if station else "–",
             RELAY_VI.get(d.get("relay"), "Chưa rõ") if station else "–", seen)
 
 
@@ -257,6 +320,60 @@ def open_result(cmd: dict) -> tuple[str, str]:
     if cmd.get("status") == "DONE":
         return f"{cmd['zone']}: đã mở cửa, tự khoá lại sau {cmd['unlock_ms'] // 1000} giây", "ok"
     return f"{cmd['zone']}: chưa xác nhận mở được. {cmd.get('message', '')}", "err"
+
+
+# ===================== bảng chấm công theo ca (giống trang Web) =====================
+STATUS_FILTERS = (("Tất cả trạng thái", ""), ("Đúng giờ", "ON_TIME"), ("Đi muộn", "LATE"), ("Vắng không phép", "ABSENT"),
+                  ("Về sớm", "EARLY_LEAVE"), ("Nghỉ có phép", "LEAVE"))
+
+
+def date_vi(iso: str | None) -> str:
+    return "/".join(reversed(iso[:10].split("-"))) if iso else ""
+
+
+def overview_status(g: dict) -> str:
+    """Cột Trạng thái: đi muộn và về sớm có thể xảy ra trong cùng một ca nên ghép cả hai."""
+    late, early = g.get("minutes_late"), g.get("minutes_early")
+    parts = []
+    if g["status"] != "LEAVE" and not (g["status"] == "EARLY_LEAVE" and early):
+        parts.append(STATUS_VI.get(g["status"], g["status"]) + (f" {late} phút" if late else ""))
+    if early:
+        parts.append(f"Về sớm {early} phút")
+    if g.get("leave_id"):
+        parts.append(f"Nghỉ có phép ({LEAVE_VI.get(g.get('leave_type'), g.get('leave_type') or '–')})")
+    return " · ".join(parts)
+
+
+def overview_row(g: dict) -> tuple:
+    edited = {x["kind"] for x in g.get("edits") or []}
+
+    def clock(key, kind):
+        t = (g.get(key) or "")[11:16]
+        return (t + " (đã sửa)" if kind in edited else t) if t else "–"
+    return (date_vi(g["day"]), g["code"], g["name"], g.get("department") or "–", g.get("shift_name") or "Mặc định",
+            clock("in", "IN"), clock("out", "OUT"), g.get("hours") or "–", overview_status(g))
+
+
+def overview_tag(g: dict) -> str:
+    if g["status"] == "ABSENT":
+        return "err"
+    if g["status"] in ("LATE", "EARLY_LEAVE") or g.get("minutes_early"):
+        return "warn"
+    return "info" if g["status"] == "LEAVE" else ""
+
+
+def overview_summary(rows: list[dict]) -> str:
+    n = {s: sum(g["status"] == s for g in rows) for s in ("LATE", "ABSENT", "LEAVE")}
+    early = sum(bool(g.get("minutes_early")) for g in rows)
+    return (f"{len(rows)} dòng · Đi muộn: {n['LATE']} · Về sớm: {early} · Vắng không phép: {n['ABSENT']} · "
+            f"Nghỉ có phép: {n['LEAVE']}")
+
+
+def report_row(r: dict) -> tuple:
+    days = r["days_present"]
+    rate = f"{max(0, round((days - r['late_count']) / days * 100))}%" if days else "–"
+    return (r["code"], r["name"], r.get("department") or "–", days, r.get("leave_days") or 0, r["late_count"],
+            r["late_minutes"], r["early_leave_count"], rate)
 
 
 def login_error(user: dict | None) -> str:

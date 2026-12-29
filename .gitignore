@@ -24,6 +24,10 @@ node_modules/
 setup_log.txt
 submission/
 .pio/
+.venv-exe/
+software/desktop/build/
+software/desktop/dist/
+*.spec
 
 # IDE, hệ điều hành
 .idea/

@@ -8,8 +8,10 @@ CMD = {"id": "a", "zone": "Cửa chính", "unlock_ms": 5000, "message": "Trạm 
 
 
 def test_device_row():
-    assert device_row(ST) == ("station-01", "Trạm cửa", "Cửa chính", "Đang kết nối", "Đóng", "Đang nhả khoá",
+    assert device_row(ST) == ("station-01", "Trạm cửa", "Cửa chính", "Đang kết nối", "Đang mở", "Đang nhả khoá",
                               "2026-12-28 08:00:00")
+    assert device_row({**ST, "relay": "CLOSED"})[4:6] == ("Đóng", "Đang khoá")
+    assert device_row({**ST, "relay": "CLOSED", "door": "OPEN"})[4] == "Mở khi đã khoá"  # LCD trạm hiện "MO!"
     off = device_row({**ST, "online": False, "door": None, "relay": None, "last_seen": None})
     assert off[3:] == ("Mất kết nối", "Chưa rõ", "Chưa rõ", "Chưa từng kết nối")
     assert device_row({"id": "cam", "kind": "camera", "online": False})[4:6] == ("–", "–")
