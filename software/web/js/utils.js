@@ -149,6 +149,25 @@
   function roleLabel(r) { return ROLE_VI[r] || r || ""; }
   function accessLabel(r) { return ACCESS_VI[r] || r || ""; }
   function accessClass(r) { return { GRANTED: "ok", DENIED: "err", FORCED: "err", FAILED: "err" }[r] || "warn"; }
+  /* Trạm coi là đang mở khi khoá nhả, khớp với servo và LCD của trạm Wokwi (MO, MO!, DONG). */
+  function doorLabel(d) {
+    if (d.relay === "OPEN") return "Đang mở";
+    return { OPEN: "Mở khi đã khoá", CLOSED: "Đóng" }[d.door] || "Chưa rõ";
+  }
+  function relayLabel(r) { return { OPEN: "Đang nhả khoá", CLOSED: "Đang khoá" }[r] || "Chưa rõ"; }
+  function deviceKindLabel(k) { return { station: "Trạm cửa", camera: "Camera" }[k] || "Khác"; }
+  /* Chỉ báo đã mở khi trạm xác nhận (status DONE). */
+  function openResult(cmd) {
+    if (cmd.status === "DONE") return `${cmd.zone}: đã mở cửa, tự khoá lại sau ${Math.round(cmd.unlock_ms / 1000)} giây`;
+    return `${cmd.zone}: chưa xác nhận mở được. ${cmd.message || ""}`.trim();
+  }
+  function cameraError(e) {
+    const name = (e && e.name) || "";
+    if (name === "NotAllowedError") return "Chưa được phép dùng camera. Hãy bật quyền camera trong cài đặt của hệ điều hành hoặc trình duyệt.";
+    if (name === "NotFoundError") return "Không tìm thấy camera nào. Hãy cắm webcam; nếu chạy trong máy ảo thì gắn camera vào máy ảo trước.";
+    if (name === "NotReadableError" || name === "AbortError") return "Camera đang bị ứng dụng khác chiếm. Hãy đóng ứng dụng đó rồi thử lại.";
+    return "Không mở được camera: " + ((e && e.message) || "không rõ lý do");
+  }
   function viewsFor(role) { return VIEWS_BY_ROLE[role] || []; }
   function canSee(role, view) { return viewsFor(role).indexOf(view) >= 0; }
   /* 12500000 -> "12.500.000 ₫" (không phụ thuộc Intl để chạy giống nhau trên Node/trình duyệt) */
@@ -213,7 +232,7 @@
   }
   return { statusLabel, kindLabel, statusClass, isoDate, formatTime, formatDateVi, escapeHtml,
     validateEmployee, groupByDay, workHours, recognitionMessage,
-    leaveTypeLabel, leaveStatusLabel, leaveStatusClass, contractLabel, roleLabel, accessLabel, accessClass,
+    leaveTypeLabel, leaveStatusLabel, leaveStatusClass, contractLabel, roleLabel, doorLabel, relayLabel, deviceKindLabel, openResult, cameraError, accessLabel, accessClass,
     viewsFor, canSee, formatMoney, payrollTotals, validateSalary, missingSetup, minToHHMM, validatePin, normalizeUid, weekdaysBetween, validateLeave,
     LEAVE_TYPES: Object.keys(LEAVE_VI), CONTRACT_TYPES: Object.keys(CONTRACT_VI) };
 });

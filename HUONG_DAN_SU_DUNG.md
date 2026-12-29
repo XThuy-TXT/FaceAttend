@@ -7,7 +7,7 @@ Tài liệu này được biên soạn theo dạng **tự chủ 100%** để b�
 ## Phần 1: Cài Đặt & Build Lại Từ Đầu (Khi Chuyển Máy Hoặc Cài Mới)
 
 ### 1.1. Chuẩn bị môi trường
-- **Python 3.10+** (khuyến nghị Python 3.11–3.13; trên Linux cần `python3-venv`, `python3-tk` nếu chạy Desktop App).
+- **Python 3.10+** (khuyến nghị Python 3.11–3.13; trên Linux cần `python3-venv`; Desktop App cần thêm Node.js 22.12+).
 - **GCC / binutils** (tùy chọn nếu muốn tự biên dịch lại thư viện C `libattcodec.so` trên Linux).
 - **Node.js 18+** (tùy chọn, dùng để chạy unit test JavaScript).
 - **Trình duyệt Chrome / Chromium / Edge** (để mở Web Admin & Wokwi).
@@ -110,7 +110,7 @@ cd /home/phamquocviet/Downloads/FaceAttend
 *(Tùy chọn) Mở thêm Desktop App ở Terminal 3 nếu cần:*
 ```bash
 cd /home/phamquocviet/Downloads/FaceAttend/software/desktop
-../../.venv/bin/python -m faceattend_desktop.app --server http://127.0.0.1:8000 --camera 0
+npm ci && npm start
 ```
 
 ### 3.2. Cách tắt sạch toàn bộ Demo sau khi trình bày
@@ -169,9 +169,9 @@ cd /home/phamquocviet/Downloads/FaceAttend/software/desktop
 4. **Thử chống chấm nhầm trong 20 phút**: Để **Tự động**, Kiosk quét lại mặt bạn sau 3 giây. Trong 20 giây đầu màn hình vẫn giữ thông báo đã ghi công, sau đó hệ thống báo *"Đã chấm vào ca — bỏ qua quét lặp 20 phút"*, **LCD #1** hiện `DA CHAM VAO CA / Khoa trung ...p`, **không tạo bản ghi `OUT` nhầm** trong Bảng chấm công.
 
 ### Luồng mở cửa từ xa bằng Desktop
-1. Server, cầu nối và Wokwi đang chạy. Mở Desktop, đăng nhập quản trị, vào tab **Thiết bị**; `station-01` phải hiện *Đang kết nối* (chậm nhất 15 giây).
-2. Chọn `station-01` → **Mở cửa từ xa** → **Yes**.
-3. **Quan sát sang Wokwi**: LCD #1 hiện `MO CUA TU XA`, relay bật 5 giây. Desktop báo *đã mở cửa*, tab *Ra vào (RFID)* có dòng `REMOTE`.
+1. Server, cầu nối và Wokwi đang chạy. Mở Desktop, đăng nhập quản trị, vào **Thiết bị & Wokwi**; `station-01` phải hiện *Đang kết nối* (chậm nhất 15 giây).
+2. Bấm **Mở cửa** ở dòng `station-01`, ghi lý do (nếu cần) → **Mở cửa**. Trang Web cũng có nút này.
+3. **Quan sát sang Wokwi**: LCD #1 hiện `MO CUA TU XA`, relay bật 5 giây. Desktop báo *đã mở cửa*, mục *Ra vào & RFID* có dòng `REMOTE`.
 
 ### Luồng 3: Quẹt thẻ RFID, Ngoài giờ ca & Bảo mật cửa trên Wokwi
 1. **Ngoài giờ ca**: Chuẩn bị 1 nhân viên (VD `NV002`, thẻ `11:22:33:44`) đang gắn ca không nằm trong giờ hiện tại. Trên Wokwi bấm **`D`** tới thẻ `11:22:33:44`:

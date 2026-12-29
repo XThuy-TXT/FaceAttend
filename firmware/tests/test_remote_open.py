@@ -9,6 +9,7 @@ import threading
 import time
 from pathlib import Path
 
+import httpx
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -59,14 +60,33 @@ def test_firmware_handles_command_topics():
     assert a.count('"/cmd"') >= 3 and '"/ack"' in a and "lastCmdId" in a
 
 
+class AdminApi:
+    """Gọi API như trang quản trị (Web và Desktop dùng chung mã openDoor trong web/js/app.js)."""
+
+    def __init__(self, url):
+        self.http = httpx.Client(base_url=url + "/api", timeout=10)
+        r = self.http.post("/auth/login", json={"username": "admin", "password": "admin123"})
+        self.http.headers["Authorization"] = "Bearer " + r.raise_for_status().json()["token"]
+
+    def get(self, path):
+        return self.http.get(path).raise_for_status().json()
+
+    def open_door_wait(self, zone_id, reason="", interval=0.05, timeout=25):
+        cmd = self.http.post("/access/open", json={"zone_id": zone_id, "reason": reason}).raise_for_status().json()
+        end = time.monotonic() + timeout
+        while cmd["status"] in ("PENDING", "SENT") and time.monotonic() < end:
+            time.sleep(interval)
+            cmd = self.get("/access/open/" + cmd["id"])
+        return cmd
+
+
 @pytest.fixture
 def system(tmp_path):
-    """Server HTTP thật + ApiClient của Desktop + cầu nối thật; chỉ MQTT được thay bằng lời gọi hàm."""
+    """Server HTTP thật + cầu nối thật; chỉ MQTT được thay bằng lời gọi hàm."""
     import uvicorn
     from app.config import Settings
     from app.iot import IoTPublisher
     from app.main import create_app
-    from faceattend_desktop.client import ApiClient
 
     cfg = Settings()
     cfg.db_path = str(tmp_path / "e2e.db")
@@ -79,8 +99,7 @@ def system(tmp_path):
         if server.started:
             break
         time.sleep(0.05)
-    api = ApiClient(url)
-    api.login("admin", "admin123")
+    api = AdminApi(url)
     bridge = wb.StationBridge(lambda p, b, j: wb.http_json(url, p, cfg.device_api_key, body=b), **QUIET)
     yield api, bridge
     server.should_exit = True
@@ -111,10 +130,10 @@ def test_desktop_opens_door_end_to_end(system):
     finally:
         stop.set()
     assert res["status"] == "DONE" and relay == [("station-01", 5000)]
-    log = api.access_logs(1)[0]
+    log = api.get("/access/logs?limit=1")[0]
     assert log["method"] == "REMOTE" and log["result"] == "GRANTED" and "admin" in log["reason"]
     time.sleep(0.2)
-    d = next(x for x in api.devices() if x["id"] == "station-01")
+    d = next(x for x in api.get("/devices") if x["id"] == "station-01")
     assert d["online"] and d["relay"] == "OPEN"
     assert bridge.handle_door("station-01", b'{"open":1}') is None  # không báo cạy cửa
 

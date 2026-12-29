@@ -67,8 +67,8 @@ Chạy tất cả: `run_tests.bat` (Python) và `node --test web/tests/*.test.js
 | SS-01…09 | Trạm ảo: thẻ preset; GRANTED mở rồi tự đóng relay; chống quẹt trùng; NEED_PIN (xoá số, chưa đủ 4 số không gửi); NEED_FACE; huỷ/hết giờ PIN; báo động cửa; lỗi server; không nhận ra mặt → TỪ CHỐI (lỗi tìm thấy khi chạy thử trên Windows) | Đạt |
 | PW-04, 05 | PWA: phiếu lương 9 dòng, dòng lịch ca | Đạt |
 
-## Desktop (`desktop/tests`)
-Client gửi `Authorization: Bearer` sau khi đăng nhập, 401 trước khi đăng nhập, duyệt đơn; hàm hiển thị tiền/đơn/lương/nhật ký; chặn tài khoản nhân viên mở Desktop. **Đạt.**
+## Desktop
+Dùng chung giao diện với Web nên các ca UI ở trên áp dụng cho cả hai. Phần riêng: [tài liệu kiểm thử Desktop](../01-desktop/04-kiem-thu.md).
 
 ## Kiểm thử giao diện bằng trình duyệt (Playwright, chụp màn hình)
 Đăng nhập admin → 6 màn hình (Tổng quan, Nhân viên, Ca, Nghỉ phép, Bảng lương, Ra vào) → hộp sửa nhân viên → đăng xuất → đăng nhập NV003 → Trang của tôi; PWA 4 tab ở khổ 400 px; trạm ảo: thẻ xanh dương → MỞ CỬA, thẻ vàng ngoài giờ ca → TỪ CHỐI, cửa mở trái phép → CẢNH BÁO. **Không có lỗi JavaScript.**
@@ -88,4 +88,4 @@ Lưu ý khi thử: phím trên bàn phím Wokwi cần **giữ chuột khoảng n
 
 ## Chưa kiểm thử được (ghi rõ)
 - App Flutter: test Dart và `flutter analyze` chạy trên GitHub Actions khi push.
-- Giao diện Desktop (Tkinter) chạy thử trên Windows.
+- Quét mặt người thật trên Desktop: cần thử tại máy có webcam.

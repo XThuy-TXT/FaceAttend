@@ -53,3 +53,20 @@ test("recognitionMessage", () => {
   const dup = U.recognitionMessage({ recognized: true, employee: { name: "An" }, attendance: { duplicate: true, ts: "2026-12-14T07:59:00" } });
   assert.strictEqual(dup.tone, "info");
 });
+
+test("trạng thái cửa và kết quả mở cửa từ xa", () => {
+  assert.strictEqual(U.doorLabel({ relay: "OPEN", door: "CLOSED" }), "Đang mở");
+  assert.strictEqual(U.doorLabel({ relay: "CLOSED", door: "OPEN" }), "Mở khi đã khoá");
+  assert.strictEqual(U.doorLabel({ relay: "CLOSED", door: "CLOSED" }), "Đóng");
+  assert.strictEqual(U.doorLabel({ relay: null, door: null }), "Chưa rõ");
+  const cmd = { zone: "Cửa chính", unlock_ms: 5000, message: "Trạm không xác nhận" };
+  assert.match(U.openResult({ ...cmd, status: "DONE" }), /đã mở cửa.*5 giây/);
+  for (const status of ["FAILED", "PENDING", "SENT"]) assert.match(U.openResult({ ...cmd, status }), /chưa xác nhận.*Trạm không xác nhận/);
+});
+
+test("lỗi camera có hướng xử lý", () => {
+  assert.match(U.cameraError({ name: "NotFoundError" }), /Không tìm thấy camera/);
+  assert.match(U.cameraError({ name: "NotReadableError" }), /ứng dụng khác/);
+  assert.match(U.cameraError({ name: "NotAllowedError" }), /quyền camera/);
+  assert.match(U.cameraError(new Error("abc")), /abc/);
+});

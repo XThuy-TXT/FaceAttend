@@ -1,29 +1,21 @@
 @echo off
-rem Dong goi app Desktop thanh 1 file FaceAttendDesktop.exe, roi mo thu.
+rem Dong goi app Desktop (Electron) thanh 1 file FaceAttendDesktop.exe, roi mo thu.
 rem Dung: scripts\win\build_desktop_exe.bat          (bam dup cung duoc)
 rem       scripts\win\build_desktop_exe.bat nopause  (goi tu script khac)
 chcp 65001 >nul
 setlocal
-cd /d "%~dp0..\.."
-set "PYTHONUTF8=1"
-set "VPY=%CD%\.venv-exe\Scripts\python.exe"
+cd /d "%~dp0..\..\software\desktop"
+where node >nul 2>nul || ( echo LOI: Chua cai Node.js 22.12 tro len. Tai tai nodejs.org & goto fail )
 
-if not exist "%VPY%" (
-  echo [1/4] Tao moi truong .venv-exe ...
-  py -3.12 -m venv .venv-exe >nul 2>nul || python -m venv .venv-exe
-)
-if not exist "%VPY%" ( echo LOI: Khong tao duoc .venv-exe. Cai Python 3.12 tu python.org, tich Add to PATH. & goto fail )
-
-cd software\desktop
-echo [2/4] Cai thu vien ...
-"%VPY%" -m pip install -q --disable-pip-version-check -r requirements-build.txt
+echo [1/3] Cai thu vien ...
+call npm ci --no-audit --no-fund
 if errorlevel 1 ( echo LOI: Loi cai thu vien. & goto fail )
 
-echo [3/4] Dong goi ...
-"%VPY%" -m PyInstaller --noconfirm --clean --onefile --windowed --name FaceAttendDesktop run_desktop.py
+echo [2/3] Dong goi ...
+call npm run dist
 if errorlevel 1 ( echo LOI: Loi dong goi. & goto fail )
 
-echo [4/4] Mo thu file .exe ...
+echo [3/3] Mo thu file .exe ...
 start "" /wait dist\FaceAttendDesktop.exe --self-test
 if errorlevel 1 ( echo LOI: File .exe khong mo duoc. & goto fail )
 

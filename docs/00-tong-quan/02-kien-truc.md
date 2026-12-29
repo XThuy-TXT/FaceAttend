@@ -20,7 +20,7 @@ flowchart TB
   IOT -- "MQTT v1/devices/me/telemetry" --> TB[ThingsBoard CE<br/>dashboard, rule chain, cảnh báo]
   WEB[Web quản trị /web] --> API
   APP[App nhân viên PWA /m] --> API
-  DESK[Desktop Tkinter] --> API
+  DESK[Desktop Electron] --> API
 ```
 
 ## Các quyết định chính (chi tiết trong `.ai/decisions/`)

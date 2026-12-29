@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>FaceAttend-IoT · Quản trị chấm công &amp; Wokwi</title>
-  <link rel="stylesheet" href="css/style.css?v=20261228b" />
+  <link rel="stylesheet" href="css/style.css?v=20261229a" />
 </head>
 <body>
 <div class="layout">
@@ -233,6 +233,7 @@
               <button class="btn primary" id="btn-kiosk">Bật camera</button>
               <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="kiosk-record" checked /> Ghi chấm công</label>
               <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="kiosk-liveness" checked /> Xác thực người thật (Liveness)</label>
+              <label id="cam-pick" class="hidden" style="display:flex;align-items:center;gap:6px">Camera <select id="cam-select" style="max-width:220px"></select></label>
             </div>
           </div>
           <div class="grid">
@@ -270,11 +271,9 @@
             3. Cả thao tác <strong>Chấm khuôn mặt (Web/Desktop)</strong> lẫn <strong>Quẹt thẻ RFID (Wokwi)</strong> đều đồng bộ kết quả chấm ca trực tiếp lên 2 màn hình LCD Wokwi và kích hoạt Relay/Còi/LED.
           </div>
         </div>
-        <div class="grid" style="grid-template-columns:1fr 1fr">
-          <div class="card"><strong>Kết nối ThingsBoard</strong><div id="iot-status" style="margin-top:10px"></div></div>
-          <div class="card"><strong>Thiết bị đã kết nối (Wokwi / ESP32)</strong>
-            <table style="margin-top:8px"><thead><tr><th>ID</th><th>Lần cuối</th><th class="num">Số khung hình</th></tr></thead><tbody id="dev-body"></tbody></table></div>
-        </div>
+        <div class="card"><strong>Trạm cửa và camera (Wokwi / ESP32)</strong>
+          <div class="table-scroll"><table style="margin-top:8px"><thead><tr><th>ID</th><th>Loại</th><th>Khu vực</th><th>Kết nối</th><th>Cửa</th><th>Khoá</th><th>Lần liên lạc cuối</th><th class="num">Số khung hình</th><th></th></tr></thead><tbody id="dev-body"></tbody></table></div></div>
+        <div class="card" style="margin-top:14px"><strong>Kết nối ThingsBoard</strong><div id="iot-status" style="margin-top:10px"></div></div>
         <div class="card" style="margin-top:14px"><strong>Sự kiện telemetry gần nhất</strong>
           <table style="margin-top:8px"><thead><tr><th>Thời gian</th><th>Sự kiện</th><th>Dữ liệu</th></tr></thead><tbody id="iot-body"></tbody></table></div>
       </section>
@@ -506,6 +505,16 @@
   </div>
 </dialog>
 
+<dialog id="ask-dialog" style="width:min(460px,92vw)">
+  <h2 id="ask-title" style="margin-top:0"></h2>
+  <form id="ask-form" class="form" style="grid-template-columns:1fr"></form>
+  <div class="toolbar" style="margin:16px 0 0">
+    <span class="spacer"></span>
+    <button class="btn" id="ask-no" type="button">Huỷ</button>
+    <button class="btn primary" id="ask-yes" type="button">Đồng ý</button>
+  </div>
+</dialog>
+
 <dialog id="login-dialog">
   <h2 style="margin-top:0">Đăng nhập Quản trị FaceAttend-IoT</h2>
   <form class="form" id="login-form" style="grid-template-columns:1fr" onsubmit="return false">
@@ -567,8 +576,8 @@
   <div class="toolbar" style="margin-top:16px"><span class="spacer"></span><button class="btn" onclick="this.closest('dialog').close()">Huỷ</button><button class="btn primary" id="zone-save">Lưu</button></div>
 </dialog>
 <div class="toast" id="toast"></div>
-<script src="js/utils.js?v=20261228b"></script>
-<script src="js/kiosk_guide.js?v=20261228c"></script>
-<script src="js/app.js?v=20261228c"></script>
+<script src="js/utils.js?v=20261229a"></script>
+<script src="js/kiosk_guide.js?v=20261229a"></script>
+<script src="js/app.js?v=20261229a"></script>
 </body>
 </html>

@@ -1,62 +1,35 @@
 # Phần 1 – Desktop · 2. Tài liệu thiết kế
 
 ## Công nghệ
-Python 3.10+, **Tkinter/ttk** (có sẵn trong Python Windows, không phải cài thêm), **OpenCV** đọc webcam (DirectShow trên Windows), **Pillow** hiển thị ảnh, `urllib` gọi API (không thêm thư viện HTTP).
+**Electron** (Chromium + Node.js), JavaScript thuần, đóng gói bằng **electron-builder**. Giao diện lấy thẳng từ `software/web`, không có bản sao: sửa Web thì Desktop đổi theo ở lần đóng gói sau.
 
-## Kiến trúc: tách tầng để test được
+## Kiến trúc
 ```mermaid
-classDiagram
-  class App {
-    +Notebook: Kiosk, Nhân viên, Bảng công, Báo cáo, Ra vào, Thiết bị
-    +enter_kiosk() leave_kiosk() open_settings()
-    -_tick() 25 fps
-    -run_bg(fn, on_ok, on_err)
-  }
-  class Camera {
-    +start() bool
-    +frame() ndarray
-    +jpeg(q) bytes
-    +stop()
-    -_loop() luồng nền
-  }
-  class ApiClient {
-    +health() list_employees() create_employee()
-    +update_employee() delete_employee()
-    +enroll_face(id,challenge_id) recognize(jpeg)
-    +attendance_overview() daily() monthly() export_csv()
-    +reset_app_password() open_door_wait()
-  }
-  class logic {
-    <<module thuần>>
-    Throttle
-    format_result()
-    validate_employee()
-    employee_row()
-    scale_to_fit()
-  }
-  App --> Camera
-  App --> ApiClient
-  App --> logic
-  ApiClient ..> Server : HTTP JSON / multipart
+flowchart LR
+  subgraph Desktop["FaceAttendDesktop.exe"]
+    UI["Giao diện<br/>software/web + src/ui"] -- "faceattend://app/api/…" --> MAIN["Tiến trình chính<br/>src/main.js"]
+    UI -- "preload.js (IPC)" --> MAIN
+    MAIN --> CFG[("config.json")]
+  end
+  CAM[Webcam] --> UI
+  MAIN -- "HTTP" --> API[Server FaceAttend]
 ```
 | File | Trách nhiệm | Test |
 |---|---|---|
-| `faceattend_desktop/app.py` | Giao diện, sự kiện | kiểm thử thủ công (mục 4) |
-| `camera.py` | Đọc webcam trong luồng riêng, khoá `Lock` | thủ công |
-| `client.py` | Gọi REST, mã hoá multipart, chuẩn hoá lỗi thành `ApiError(status, detail)` | `tests/test_client.py` |
-| `logic.py` | Luật hiển thị, giới hạn tần suất, kiểm tra form | `tests/test_logic.py`, `tests/test_devices.py` |
-| `settings.py` | Đọc và lưu địa chỉ máy chủ, camera vào `config.json` | `tests/test_settings.py` |
+| `src/main.js` | Mở cửa sổ, phục vụ file giao diện, chuyển tiếp `/api` tới máy chủ, quyền camera, khoá kiosk | `--self-test`, thủ công |
+| `src/preload.js` | Cầu nối duy nhất giữa trang và tiến trình chính (5 hàm) | `--self-test` |
+| `src/config.js` | Chuẩn hoá địa chỉ, đọc/lưu cấu hình, chặn đường dẫn ra ngoài thư mục | `tests/config.test.js` |
+| `src/ui/desktop.js`, `desktop.css` | Cài đặt máy chủ, kiosk toàn màn hình | thủ công |
+| `../web/**` | Mọi màn hình còn lại | `software/web/tests` |
 
-## Thiết kế luồng (không treo giao diện)
-- Mọi lời gọi mạng đi qua `run_bg`: chạy trong `threading.Thread`, trả kết quả về luồng giao diện bằng `root.after(0, …)`. Tkinter không an toàn đa luồng nên chỉ luồng chính được chạm vào widget.
-- `Throttle(1.5s)` bảo đảm tại một thời điểm chỉ có một request nhận diện đang chạy, và các request cách nhau tối thiểu 1,5 s. Nhờ vậy server không bị dội ảnh khi mạng chậm.
-- Webcam đọc liên tục ở luồng nền; luồng giao diện lấy khung mới nhất mỗi 40 ms (~25 fps).
+## Quyết định thiết kế
+- **Địa chỉ nội bộ `faceattend://app`.** Chromium chỉ cho dùng camera ở nguồn "an toàn". Trang mở từ `http://192.168.x.x` bị chặn camera; địa chỉ nội bộ được khai báo an toàn nên không bị. `/api` được tiến trình chính chuyển tiếp nên không phải mở CORS riêng cho Desktop.
+- **Camera do Chromium quản lý**, đọc ngoài luồng giao diện. Có từ hai camera trở lên thì hiện ô chọn; lựa chọn được nhớ.
+- **Bảng tự làm mới chỉ vẽ lại khi dữ liệu đổi** (`setHtml` trong `web/js/app.js`) nên không nháy.
+- **Tên thiết bị** ghi trong bản ghi chấm công là `desktop-kiosk` (Web là `web-kiosk`).
 
-## Giao diện
-Thanh tiêu đề xanh (#0f6e56) hiển thị trạng thái server, và 6 tab:
-- **Kiosk**: video bên trái, ô kết quả lớn đổi màu theo tông bên phải, danh sách nhật ký bên dưới.
-- **Nhân viên**: Treeview bên trái, form bên phải, nút *Khuôn mặt: quét, xem, xoá ảnh* mở cửa sổ `faces.py`; dưới bảng là tài khoản App và nút *Đặt lại mật khẩu App*.
-- **Bảng chấm công**: mỗi ca một dòng (cùng API `/api/attendance/overview` với Web), lọc theo ngày, nhân viên, trạng thái, nút *Xuất CSV…*; muộn hoặc về sớm màu cam, vắng màu đỏ, nghỉ phép màu xanh.
-- **Báo cáo tháng**: ô nhập YYYY-MM, bảng tổng hợp.
-- **Ra vào (RFID)**: nhật ký ở cửa, tô đỏ lượt bị từ chối, cửa bị cạy, lệnh thất bại.
-- **Thiết bị**: cột *Cửa* báo *Đang mở* khi khoá nhả hoặc *Mở khi đã khoá* khi công tắc cửa báo mở mà khoá đang đóng, khớp với servo và LCD (`MO`, `MO!`, `DONG`) của trạm Wokwi.
+## Bảo mật
+- `contextIsolation`, `sandbox` bật, `nodeIntegration` tắt; trang không gọi được Node.js.
+- Chỉ cấp quyền camera và toàn màn hình, không cấp micro. CSP chỉ cho chạy script nằm trong app.
+- Không cho điều hướng ra trang ngoài; liên kết web mở bằng trình duyệt mặc định.
+- Đổi máy chủ thì xoá phiên đăng nhập của máy chủ cũ.

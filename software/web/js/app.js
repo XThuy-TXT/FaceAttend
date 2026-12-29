@@ -37,6 +37,36 @@ function askConfirm(title, message) {
     dlg.showModal();
   });
 }
+/* Hộp nhập liệu dùng thay window.prompt (Electron không có prompt).
+   fields: [{ name, label, type, value, options: [[value, text]] }]. Trả object, hoặc null nếu bấm Huỷ. */
+function askFields(title, fields, okText = "Đồng ý") {
+  return new Promise((resolve) => {
+    const dlg = $("#ask-dialog"), form = $("#ask-form");
+    $("#ask-title").textContent = title;
+    $("#ask-yes").textContent = okText;
+    form.replaceChildren(...fields.map((f) => {
+      const label = document.createElement("label");
+      const input = document.createElement(f.options ? "select" : "input");
+      input.name = f.name;
+      if (f.options) for (const [v, text] of f.options) input.add(new Option(text, v));
+      else { input.type = f.type || "text"; input.autocomplete = "off"; }
+      if (f.value != null) input.value = f.value;
+      label.append(f.label, input);
+      return label;
+    }));
+    let ans = null;
+    const ok = () => { ans = Object.fromEntries(fields.map((f) => [f.name, form.elements[f.name].value])); dlg.close(); };
+    form.onsubmit = (e) => { e.preventDefault(); ok(); };
+    $("#ask-yes").onclick = ok;
+    $("#ask-no").onclick = () => dlg.close();
+    dlg.onclose = () => { form.replaceChildren(); resolve(ans); };
+    dlg.showModal();
+  });
+}
+async function askText(title, label, { password = false, value = "" } = {}) {
+  const r = await askFields(title, [{ name: "v", label, type: password ? "password" : "text", value }]);
+  return r && r.v;
+}
 function updateClock() {
   if ($("#topbar-clock")) $("#topbar-clock").textContent = new Date().toLocaleTimeString("vi-VN", { hour12: false });
 }
@@ -54,9 +84,9 @@ async function api(path, opts = {}) {
   if (!r.ok) throw new Error((body && body.detail) || r.statusText);
   return body;
 }
-function toast(msg) {
+function toast(msg, ms = 2600) {
   const t = $("#toast"); t.textContent = msg; t.classList.add("show");
-  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), 2600);
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), ms);
 }
 const jsonOpts = (method, data) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
 async function download(path, filename) {
@@ -66,8 +96,25 @@ async function download(path, filename) {
 }
 const badge = (s) => `<span class="badge ${U.statusClass(s)}">${U.statusLabel(s)}</span>`;
 
+/* Chỉ vẽ lại khi nội dung đổi, để bảng tự làm mới không nháy và không mất dòng đang bôi đen. */
+function setHtml(sel, html) {
+  const el = $(sel);
+  if (el._html !== html) { el._html = html; el.innerHTML = html; }
+}
+
 /* ---------- điều hướng ---------- */
 const loaders = {};
+const POLL_MS = 5000, pollers = {}; // màn hình tự làm mới trong lúc đang mở
+let pollTimer = null;
+function startPolling(view) {
+  clearTimeout(pollTimer);
+  if (!pollers[view]) return;
+  pollTimer = setTimeout(async function tick() {
+    const mine = pollTimer;
+    if (!$("#login-dialog").open) { try { await pollers[view](); } catch (e) { /* lần sau thử lại */ } }
+    if (mine === pollTimer) pollTimer = setTimeout(tick, POLL_MS);
+  }, POLL_MS);
+}
 const VIEW_TITLES = {
   dashboard: "Tổng quan hôm nay", employees: "Quản lý nhân viên", attendance: "Bảng chấm công & Nghỉ có phép",
   report: "Thống kê công tháng", shifts: "Ca làm việc & lịch tuần",
@@ -82,6 +129,7 @@ function go(view) {
   $("#view-" + v).classList.remove("hidden");
   if ($("#topbar-title")) $("#topbar-title").textContent = VIEW_TITLES[v] || "FaceAttend-IoT";
   if (v !== "kiosk") stopKiosk();
+  startPolling(v);
   Promise.resolve((loaders[v] || (() => {}))()).catch((e) => toast("Lỗi: " + e.message));
 }
 document.querySelectorAll("aside button[data-view]").forEach((b) => b.addEventListener("click", () => go(b.dataset.view)));
@@ -105,9 +153,11 @@ $("#login-btn").onclick = doLogin;
 $("#login-form").addEventListener("keydown", (e) => { if (e.key === "Enter") doLogin(); });
 $("#btn-logout").onclick = () => { ME = null; showLogin(); };
 $("#btn-my-chpw").onclick = async () => {
-  const old = prompt("Mật khẩu hiện tại:"); if (old == null) return;
-  const nw = prompt("Mật khẩu mới (ít nhất 6 ký tự):"); if (nw == null) return;
-  try { await api("/auth/change-password", jsonOpts("POST", { old_password: old, new_password: nw })); toast("Đã đổi mật khẩu"); }
+  const p = await askFields("Đổi mật khẩu", [
+    { name: "old", label: "Mật khẩu hiện tại", type: "password" },
+    { name: "nw", label: "Mật khẩu mới (ít nhất 6 ký tự)", type: "password" }], "Đổi mật khẩu");
+  if (!p) return;
+  try { await api("/auth/change-password", jsonOpts("POST", { old_password: p.old, new_password: p.nw })); toast("Đã đổi mật khẩu"); }
   catch (e) { toast("Lỗi: " + e.message); }
 };
 
@@ -204,9 +254,10 @@ async function openEmpDialog(emp) {
   $("#emp-dialog").showModal();
 }
 async function askPin(empId) {
-  const pin = prompt("PIN mở cửa mới (4–8 chữ số):"); if (pin == null) return;
+  const pin = await askText("Đặt PIN cửa RFID", "PIN mở cửa mới (4–8 chữ số)"); if (pin == null) return;
   const err = U.validatePin(pin); if (err) return toast(err);
-  await api(`/employees/${empId}/pin`, jsonOpts("PUT", { pin })); toast("Đã đặt PIN");
+  try { await api(`/employees/${empId}/pin`, jsonOpts("PUT", { pin })); toast("Đã đặt PIN"); }
+  catch (e) { toast("Lỗi: " + e.message); }
 }
 $("#emp-pin").onclick = () => askPin(editingId);
 $("#emp-resetpw").onclick = async () => {
@@ -265,8 +316,28 @@ $("#emp-body").addEventListener("click", async (ev) => {
 /* ---------- đăng ký khuôn mặt ---------- */
 let faceEmp = null, faceStream = null;
 async function startCam(video) {
-  const s = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: false });
-  video.srcObject = s; return s;
+  if (!navigator.mediaDevices) throw new Error("trình duyệt chỉ cho dùng camera ở địa chỉ https hoặc localhost; hãy dùng app Desktop");
+  const want = { width: 640, height: 480 }, chosen = localStorage.getItem("fa_camera");
+  const open = (v) => navigator.mediaDevices.getUserMedia({ video: v, audio: false });
+  let s;
+  try { s = await open(chosen ? { ...want, deviceId: { exact: chosen } } : want); }
+  catch (e) {
+    if (!chosen || !["OverconstrainedError", "NotFoundError"].includes(e.name)) throw e;
+    localStorage.removeItem("fa_camera"); // camera đã chọn không còn cắm: dùng camera mặc định
+    s = await open(want);
+  }
+  video.srcObject = s;
+  fillCameras(s);
+  // Chờ có hình rồi mới quét, nếu không ảnh đầu tiên gửi lên server sẽ là ảnh đen
+  if (!video.videoWidth) await new Promise((res) => { video.addEventListener("loadeddata", res, { once: true }); setTimeout(res, 5000); });
+  return s;
+}
+async function fillCameras(stream) {
+  const cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");
+  const track = stream.getVideoTracks()[0], sel = $("#cam-select");
+  sel.replaceChildren(...cams.map((c, i) => new Option(c.label || `Camera ${i + 1}`, c.deviceId)));
+  if (track) sel.value = track.getSettings().deviceId || "";
+  $("#cam-pick").classList.toggle("hidden", cams.length < 2);
 }
 function grab(video) {
   const c = document.createElement("canvas");
@@ -342,7 +413,7 @@ async function openFaceDialog(emp, autoScan = false) {
     const s = await startCam($("#face-video"));
     if (faceEmp !== emp || !$("#face-dialog").open) return s.getTracks().forEach((t) => t.stop());
     faceStream = s;
-  } catch (e) { return faceResult("err", "Không mở được camera: " + e.message); }
+  } catch (e) { return faceResult("err", U.cameraError(e)); }
   if (autoScan) scanFace();
 }
 $("#face-scan").onclick = () => {
@@ -584,6 +655,7 @@ $("#rep-dept").onchange = renderReport;
 let kioskStream = null, kioskTimer = null, busy = false, kioskEpoch = 0;
 let kioskLast = null;  // lượt vừa ghi công: { id, until, guide }
 const KEEP_RESULT_MS = 20000;
+const KIOSK_ID = window.faDesktop ? "desktop-kiosk" : "web-kiosk"; // tên thiết bị ghi trong nhật ký
 const kioskKind = () => document.querySelector('input[name="kiosk-kind"]:checked').value;
 const TURN_MS = 3500, TURN_INTERVAL_MS = 200, ALIGN_WAIT_MS = 400;
 const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
@@ -678,7 +750,7 @@ async function kioskTick() {
     const fd = new FormData();
     if (useLiveness) {
       let hint = "";
-      const scan = await liveScan($("#kiosk-video"), "web-kiosk", () => kioskStream && myEpoch === kioskEpoch, {
+      const scan = await liveScan($("#kiosk-video"), KIOSK_ID, () => kioskStream && myEpoch === kioskEpoch, {
         align: (h) => { hint = h; },
         aligned: () => setKioskGuide(G.stepState("ALIGNING"), "GIỮ YÊN MẶT TRONG KHUNG", 40),
         turn: (ch, h) => {
@@ -706,7 +778,7 @@ async function kioskTick() {
       fd.append("image", await grab($("#kiosk-video")), "frame.jpg");
     }
     const kind = kioskKind();  // đọc ngay trước khi gửi, để bấm nút lúc đang quay đầu vẫn có tác dụng
-    const res = await api(`/recognize?device_id=web-kiosk&record=${rec}&require_liveness=${useLiveness}&kind=${kind}`, {
+    const res = await api(`/recognize?device_id=${KIOSK_ID}&record=${rec}&require_liveness=${useLiveness}&kind=${kind}`, {
       method: "POST",
       body: fd,
     });
@@ -751,27 +823,75 @@ function stopKiosk() {
   $("#btn-kiosk").textContent = "Bật camera";
   setKioskGuide(G.stepState("IDLE"), "", 0);
 }
-$("#btn-kiosk").onclick = async () => {
-  if (kioskStream) return stopKiosk();
-  try { kioskStream = await startCam($("#kiosk-video")); } catch (e) { $("#kiosk-result").textContent = "Không mở được camera: " + e.message; return; }
-  $("#btn-kiosk").textContent = "Tắt camera";
-  setKioskGuide(G.stepState("ALIGNING"), "", 10);
-  kioskTick();
+function kioskCameraFailed(text) {
+  $("#kiosk-result").className = "result err"; $("#kiosk-result").textContent = text;
+}
+async function startKiosk() {
+  const btn = $("#btn-kiosk"), my = kioskEpoch;
+  btn.disabled = true; btn.textContent = "Đang mở camera…";
+  try {
+    const s = await startCam($("#kiosk-video"));
+    if (my !== kioskEpoch) return s.getTracks().forEach((t) => t.stop()); // đã chuyển màn hình trong lúc chờ
+    kioskStream = s;
+    s.getVideoTracks()[0].onended = () => { // rút dây webcam giữa chừng
+      if (kioskStream !== s) return;
+      stopKiosk(); kioskCameraFailed("Mất tín hiệu camera. Kiểm tra dây cắm rồi bật lại.");
+    };
+    btn.textContent = "Tắt camera";
+    $("#kiosk-result").className = "result info"; $("#kiosk-result").textContent = "Đưa khuôn mặt vào khung oval";
+    setKioskGuide(G.stepState("ALIGNING"), "", 10);
+    kioskTick();
+  } catch (e) { btn.textContent = "Bật camera"; kioskCameraFailed(U.cameraError(e)); }
+  finally { btn.disabled = false; }
+}
+$("#btn-kiosk").onclick = () => (kioskStream ? stopKiosk() : startKiosk());
+$("#cam-select").onchange = async () => {
+  localStorage.setItem("fa_camera", $("#cam-select").value);
+  if (kioskStream) { stopKiosk(); await startKiosk(); }
 };
+
+/* ---------- mở cửa từ xa ---------- */
+const OPEN_WAIT_MS = 25000;
+async function openDoor(zoneId, zoneName) {
+  const r = await askFields(`Mở cửa từ xa: ${zoneName}`, [{ name: "reason", label: "Lý do (ghi vào nhật ký)" }], "Mở cửa");
+  if (!r) return;
+  try {
+    toast(`${zoneName}: đang chờ trạm xác nhận…`, OPEN_WAIT_MS);
+    let cmd = await api("/access/open", jsonOpts("POST", { zone_id: zoneId, reason: r.reason.trim() }));
+    const end = Date.now() + OPEN_WAIT_MS;
+    while (["PENDING", "SENT"].includes(cmd.status) && Date.now() < end) {
+      await sleep(400);
+      cmd = await api("/access/open/" + cmd.id);
+    }
+    toast(U.openResult(cmd), 6000);
+  } catch (e) { toast("Lỗi: " + e.message, 6000); }
+  if (pollers.access && !$("#view-access").classList.contains("hidden")) loadLogs().catch(() => {});
+}
+document.addEventListener("click", (ev) => {
+  const btn = ev.target.closest("[data-open-zone]");
+  if (btn) openDoor(+btn.dataset.openZone, btn.dataset.zoneName);
+});
 
 /* ---------- IoT & Wokwi ---------- */
 loaders.iot = async () => {
   const s = await api("/iot/status");
-  $("#iot-status").innerHTML = `<p><span class="pill ${s.mode === "connected" ? "on" : ""}">${s.mode}</span></p>
+  setHtml("#iot-status", `<p><span class="pill ${s.mode === "connected" ? "on" : ""}">${s.mode}</span></p>
     <table><tr><td>Broker</td><td class="mono">${s.host || "(chưa cấu hình – chế độ offline)"}:${s.port}</td></tr>
-    <tr><td>Topic</td><td class="mono">${s.topic}</td></tr><tr><td>Đã gửi</td><td>${s.sent}</td></tr><tr><td>Đang chờ gửi</td><td>${s.pending}</td></tr></table>`;
+    <tr><td>Topic</td><td class="mono">${s.topic}</td></tr><tr><td>Đã gửi</td><td>${s.sent}</td></tr><tr><td>Đang chờ gửi</td><td>${s.pending}</td></tr></table>`);
   const devs = await api("/devices");
-  $("#dev-body").innerHTML = devs.map((d) => `<tr><td class="mono">${U.escapeHtml(d.id)}</td><td>${U.formatDateVi(d.last_seen)} ${U.formatTime(d.last_seen)}</td><td class="num">${d.frames}</td></tr>`).join("")
-    || `<tr><td colspan="3" class="sub">Chưa có thiết bị gửi dữ liệu</td></tr>`;
+  setHtml("#dev-body", devs.map((d) => {
+    const st = d.kind === "station";
+    return `<tr><td class="mono">${U.escapeHtml(d.id)}</td><td>${U.deviceKindLabel(d.kind)}</td><td>${U.escapeHtml(d.zone || "–")}</td>
+      <td><span class="badge ${d.online ? "ok" : "muted"}">${d.online ? "Đang kết nối" : "Mất kết nối"}</span></td>
+      <td>${st ? U.doorLabel(d) : "–"}</td><td>${st ? U.relayLabel(d.relay) : "–"}</td>
+      <td>${d.last_seen ? U.formatDateVi(d.last_seen) + " " + d.last_seen.slice(11, 19) : "Chưa từng kết nối"}</td><td class="num">${d.frames}</td>
+      <td style="text-align:right">${d.zone_id ? `<button class="btn sm" data-open-zone="${d.zone_id}" data-zone-name="${U.escapeHtml(d.zone)}">Mở cửa</button>` : ""}</td></tr>`;
+  }).join("") || `<tr><td colspan="9" class="sub">Chưa có thiết bị gửi dữ liệu</td></tr>`);
   const ev = await api("/iot/events?limit=30");
-  $("#iot-body").innerHTML = ev.map((e) => `<tr><td>${new Date(e.ts).toLocaleTimeString("vi-VN")}</td><td>${U.escapeHtml(e.type)}</td><td class="mono">${U.escapeHtml(JSON.stringify(e.data))}</td></tr>`).join("")
-    || `<tr><td colspan="3" class="sub">Chưa có sự kiện</td></tr>`;
+  setHtml("#iot-body", ev.map((e) => `<tr><td>${new Date(e.ts).toLocaleTimeString("vi-VN")}</td><td>${U.escapeHtml(e.type)}</td><td class="mono">${U.escapeHtml(JSON.stringify(e.data))}</td></tr>`).join("")
+    || `<tr><td colspan="3" class="sub">Chưa có sự kiện</td></tr>`);
 };
+pollers.iot = loaders.iot;
 
 /* ---------- ca làm việc + lịch ---------- */
 let editingShift = null;
@@ -796,13 +916,13 @@ loaders.shifts = async () => {
 $("#btn-sch").onclick = loaders.shifts;
 $("#sch-table").addEventListener("click", async (ev) => {
   const td = ev.target.closest("td.cell"); if (!td) return;
-  const opts = shifts.map((s, i) => `${i + 1}. ${s.name} (${s.start}–${s.end})`).join("\n");
-  const ans = prompt(`Đổi ca ngày ${U.formatDateVi(td.dataset.day)}:\n${opts}\n0. Bỏ đổi ca (về ca mặc định)`, "1");
-  if (ans == null) return;
-  const i = parseInt(ans, 10);
-  if (isNaN(i) || i < 0 || i > shifts.length) return toast("Số không hợp lệ");
-  await api("/schedule/override", jsonOpts("PUT", { employee_id: +td.dataset.emp, day: td.dataset.day, shift_id: i ? shifts[i - 1].id : null }));
-  toast("Đã cập nhật lịch"); loaders.shifts();
+  const r = await askFields(`Đổi ca ngày ${U.formatDateVi(td.dataset.day)}`, [{ name: "shift", label: "Ca làm việc",
+    options: [["", "Theo ca mặc định của nhân viên"], ...shifts.map((s) => [s.id, `${s.name} (${s.start}–${s.end})`])] }], "Lưu");
+  if (!r) return;
+  try {
+    await api("/schedule/override", jsonOpts("PUT", { employee_id: +td.dataset.emp, day: td.dataset.day, shift_id: r.shift ? +r.shift : null }));
+    toast("Đã cập nhật lịch"); loaders.shifts();
+  } catch (e) { toast("Lỗi: " + e.message); }
 });
 function openShift(s) {
   editingShift = s ? s.id : null; const f = $("#shift-form");
@@ -982,19 +1102,20 @@ loaders.access = async () => {
     const req = ["RFID", z.require_pin && "PIN", z.require_face && "Khuôn mặt", z.only_in_shift && "trong ca"].filter(Boolean).join(" + ");
     return `<tr><td>${U.escapeHtml(z.name)} ${z.is_entrance ? '<span class="badge ok">chấm công</span>' : ""}</td><td class="mono">${U.escapeHtml(z.device_id)}</td>
       <td class="mono">${U.escapeHtml(z.camera_id || "–")}</td><td>${req}</td><td>${z.all_staff ? "Tất cả" : z.employee_ids.map(nameOf).join(", ") || "<span class='sub'>chưa ai</span>"}</td>
-      <td style="text-align:right"><button class="btn sm" data-zedit="${z.id}">Sửa</button> <button class="btn sm danger" data-zdel="${z.id}">Xoá</button></td></tr>`;
+      <td style="text-align:right;white-space:nowrap">${z.device_id ? `<button class="btn sm primary" data-open-zone="${z.id}" data-zone-name="${U.escapeHtml(z.name)}">Mở cửa</button> ` : ""}<button class="btn sm" data-zedit="${z.id}">Sửa</button> <button class="btn sm danger" data-zdel="${z.id}">Xoá</button></td></tr>`;
   }).join("");
   $("#zone-emps").innerHTML = emps.map((e) => `<option value="${e.id}">${U.escapeHtml(e.code + " – " + e.name)}</option>`).join("");
   await loadLogs();
 };
 async function loadLogs() {
   const logs = await api("/access/logs?limit=100");
-  $("#log-body").innerHTML = logs.map((l) => `<tr><td>${U.formatDateVi(l.ts)} ${l.ts.slice(11, 19)}</td><td>${U.escapeHtml(l.zone || l.device_id)}</td>
+  setHtml("#log-body", logs.map((l) => `<tr><td>${U.formatDateVi(l.ts)} ${l.ts.slice(11, 19)}</td><td>${U.escapeHtml(l.zone || l.device_id)}</td>
     <td>${l.name ? U.escapeHtml(l.name) + ` <span class="pill">${U.escapeHtml(l.code)}</span>` : '<span class="sub">?</span>'}</td>
     <td class="mono">${U.escapeHtml(l.uid || "–")}</td><td>${U.escapeHtml(l.method || "")}</td>
     <td><span class="badge ${U.accessClass(l.result)}">${U.accessLabel(l.result)}</span></td><td class="sub" style="margin:0">${U.escapeHtml(l.reason || "")}</td></tr>`).join("")
-    || `<tr><td colspan="7" class="sub">Chưa có lượt quẹt thẻ</td></tr>`;
+    || `<tr><td colspan="7" class="sub">Chưa có lượt quẹt thẻ</td></tr>`);
 }
+pollers.access = loadLogs;
 $("#btn-logs").onclick = loadLogs;
 function openZone(z) {
   editingZone = z ? z.id : null; const f = $("#zone-form");
@@ -1060,7 +1181,7 @@ $("#admin-body").addEventListener("click", async (ev) => {
   const btn = ev.target.closest("button"); if (!btn) return;
   const d = btn.dataset;
   if (d.admPw) {
-    const pw = prompt("Nhập mật khẩu mới (ít nhất 6 ký tự):"); if (!pw) return;
+    const pw = await askText("Đặt lại mật khẩu", "Mật khẩu mới (ít nhất 6 ký tự)", { password: true }); if (!pw) return;
     try { await api("/admins/" + d.admPw, jsonOpts("PUT", { password: pw })); toast("Đã cập nhật mật khẩu"); }
     catch (e) { toast("Lỗi: " + e.message); }
   }

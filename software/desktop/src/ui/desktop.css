@@ -1,0 +1,10 @@
+/* Phần chỉ có trên Desktop. Màu và nút lấy từ web/css/style.css. */
+.layout { height: 100vh; min-height: 0; }
+.layout > aside { overflow-y: auto; }
+.workspace { overflow-y: auto; }
+main { max-width: none; }
+body.kiosk-lock .layout { grid-template-columns: 1fr; }
+body.kiosk-lock aside, body.kiosk-lock #btn-theme, body.kiosk-lock #btn-fullscreen, body.kiosk-lock .tech-log { display: none; }
+body:not(.kiosk-lock) #btn-kiosk-exit { display: none; }
+body.kiosk-lock .cam-wrap { grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr); }
+body.kiosk-lock #view-kiosk .camera-stage { max-width: calc((100vh - 330px) * 4 / 3); margin-inline: auto; }

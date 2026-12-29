@@ -21,13 +21,10 @@ Cập nhật: 26/12/2026 · Lệnh: `.venv/bin/python -m pytest -q`, `node --tes
 | `software/server/tests/test_iot.py` | IoT | 3 | 3 đạt |
 | `software/server/tests/test_iot_mqtt_e2e.py` | IoT (MQTT thật) | 1 | 1 bỏ qua (cần `amqtt`) |
 | `software/server/tests/test_matcher.py` | AI (so khớp, chất lượng) | 8 | 8 đạt |
-| `software/desktop/tests/test_client.py` | Desktop (API client + đăng nhập) | 8 | 8 đạt |
-| `software/desktop/tests/test_logic.py` | Desktop (logic) | 18 | 18 đạt |
-| `software/desktop/tests/test_devices.py` | Desktop (thiết bị, mở cửa từ xa) | 5 | 5 đạt |
-| `software/desktop/tests/test_settings.py` | Desktop (cấu hình lưu trên máy) | 3 | 3 đạt |
+| `software/desktop/tests/config.test.js` | Desktop (cấu hình, đường dẫn) | 3 | 3 đạt |
 | `firmware/tests/test_station.py` | Trạm RFID & Dual LCD: sơ đồ chân + bridge | 12 | 12 đạt |
 | `firmware/reverse-engineering/tests/test_differential.py` | Kỹ nghệ ngược (vi sai Python) | 5 | 5 đạt |
-| `software/web/tests/utils.test.js` | Web: hàm tiện ích | 6 | 6 đạt |
+| `software/web/tests/utils.test.js` | Web: hàm tiện ích | 8 | 8 đạt |
 | `software/web/tests/attcodec.test.js` | Web: att_codec JS | 4 | 4 đạt |
 | `software/web/tests/hr.test.js` | Web: hàm quản lý nhân viên | 6 | 6 đạt |
 | `software/web/tests/kiosk_guide.test.js` | Web: hướng dẫn Kiosk & Liveness | 3 | 3 đạt |
@@ -64,12 +61,6 @@ Cập nhật: 26/12/2026 · Lệnh: `.venv/bin/python -m pytest -q`, `node --tes
 
 **server/tests/test_matcher.py**  
 `test_empty_matcher_rejects` ✔, `test_match_same_person_accepted` ✔, `test_unknown_person_rejected` ✔, `test_multiple_samples_per_employee_take_max` ✔, `test_normalize_zero_vector_safe` ✔, `test_threshold_boundary` ✔, `test_decode_image_invalid_returns_none` ✔, `test_image_quality_dark_and_small_face` ✔
-
-**desktop/tests/test_client.py**  
-`test_health_and_list` ✔, `test_create_sends_json` ✔, `test_recognize_multipart_and_params` ✔, `test_http_error_detail` ✔, `test_csv_text_and_connection_error` ✔, `test_encode_multipart` ✔
-
-**desktop/tests/test_logic.py**  
-`test_throttle_interval_and_busy` ✔, `test_format_result_cases` ✔, `test_employee_row` ✔, `test_validate_employee` ✔, `test_scale_to_fit` ✔
 
 **firmware/tests/test_simulator.py**  
 `test_request_has_valid_packet` ✔, `test_corrupt_packet_fails_crc` ✔, `test_led_symbol` ✔

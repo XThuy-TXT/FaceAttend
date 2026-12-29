@@ -10,7 +10,7 @@
 ┌───────────────────────────┐      HTTP/JSON       ┌────────────────────────────────────────┐
 │  Client Kiosk & Quản trị  │ ◄──────────────────► │        FastAPI Server (port 8000)      │
 │  • Web (/web/ Sáng/Tối)   │                      │  • AI: YuNet + SFace (ONNX)            │
-│  • Desktop (Tkinter)      │                      │  • Anti-Spoofing 2 lớp + SpoofGuard    │
+│  • Desktop (Electron)     │                      │  • Anti-Spoofing 2 lớp + SpoofGuard    │
 └───────────────────────────┘                      │  • Nghiệp vụ đa ca / ca đêm / Lương    │
                                                    │  • Access Control (RFID / PIN / Face)  │
 ┌───────────────────────────┐   MQTT 2 chiều       │  • SQLite Database & att_codec (C/Py)  │
@@ -52,7 +52,7 @@ FaceAttend/
 ├── software/
 │   ├── server/               # FastAPI + SQLite + AI (YuNet/SFace) + Anti-Spoofing + HR/Access
 │   ├── web/                  # Giao diện Web Admin & Web Kiosk (Sáng / Tối) phục vụ tại /web/
-│   ├── desktop/              # Ứng dụng Desktop Python Tkinter (Kiosk + Quản trị)
+│   ├── desktop/              # Ứng dụng Desktop Electron, dùng chung giao diện với web/
 │   └── iot/                  # Cấu hình Mosquitto & ThingsBoard Docker/Dashboard
 ├── firmware/
 │   ├── station/              # Firmware & sơ đồ mạch All-in-One Wokwi (ESP32 + Dual LCD 20x4 + RFID)
@@ -79,7 +79,7 @@ FaceAttend/
 ## Yêu cầu môi trường & Cài đặt
 
 ### Yêu cầu
-- **Python 3.10+** (khuyến nghị 3.11–3.13; trên Linux cần `python3-venv` và `python3-tk` nếu chạy Desktop App).
+- **Python 3.10+** (khuyến nghị 3.11–3.13; trên Linux cần `python3-venv`).
 - **Node.js 18+** (tùy chọn, dùng để chạy unit test JavaScript).
 - **GCC / binutils** (tùy chọn, nếu muốn biên dịch lại thư viện C `att_codec` trên Linux).
 
@@ -106,7 +106,7 @@ python3 -m venv .venv
 - **Web Quản trị & Chấm công Kiosk**: [http://127.0.0.1:8000/web/](http://127.0.0.1:8000/web/) *(Tài khoản mặc định: `admin` / `admin123`)*.
 - **Desktop App**:
   ```bash
-  cd software/desktop && ../../.venv/bin/python -m faceattend_desktop.app --server http://127.0.0.1:8000
+  cd software/desktop && npm ci && npm start   # cần Node.js 22.12+
   ```
 
 ### Khởi chạy trên Windows
@@ -114,7 +114,7 @@ Sử dụng bộ script có sẵn trong [`scripts/win/`](scripts/win/):
 1. Chạy **`setup.bat`** lần đầu để tạo `.venv`, cài thư viện và tải model AI.
 2. (Tùy chọn) Chạy **`seed_demo.bat`** để nạp dữ liệu mẫu.
 3. Chạy **`run_server.bat`**, **`run_wokwi_bridge.bat`** và/hoặc **`run_desktop.bat`**.
-4. (Tùy chọn) Bản Desktop `.exe` không cần cài Python: xem [cách lấy hoặc tự đóng gói](docs/01-desktop/03-trien-khai.md).
+4. (Tùy chọn) Bản Desktop `.exe` không cần cài gì thêm: xem [cách lấy hoặc tự đóng gói](docs/01-desktop/03-trien-khai.md).
 
 ---
 
@@ -140,7 +140,7 @@ Chi tiết sơ đồ chân GPIO và 5 kịch bản demo xem tại **[`hardware/R
 ## Kiểm thử tự động
 
 ```bash
-# Toàn bộ test Python (Server, Desktop, Firmware, Kỹ nghệ ngược)
+# Toàn bộ test Python (Server, Firmware, Kỹ nghệ ngược)
 .venv/bin/python -m pytest -q
 
 # Toàn bộ test JavaScript (Web utils, attcodec, Liveness Guide)

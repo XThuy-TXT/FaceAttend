@@ -1,5 +1,0 @@
-# Chỉ những gì app Desktop cần, để đóng gói file .exe (máy chủ dùng requirements.txt ở thư mục gốc)
-opencv-python>=4.8
-numpy>=1.24
-pillow>=10.0
-pyinstaller>=6.6

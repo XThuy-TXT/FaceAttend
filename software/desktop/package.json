@@ -1,0 +1,28 @@
+{
+  "name": "faceattend-desktop",
+  "productName": "FaceAttend Desktop",
+  "version": "3.0.0",
+  "description": "Ứng dụng Desktop FaceAttend-IoT, dùng chung giao diện với software/web",
+  "author": "FaceAttend-IoT",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test \"tests/*.test.js\"",
+    "self-test": "electron . --self-test",
+    "dist": "electron-builder --win portable --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "vn.faceattend.desktop",
+    "files": ["src/**/*", "package.json"],
+    "extraResources": [{ "from": "../web", "to": "web", "filter": ["index.html", "css/**/*", "js/**/*"] }],
+    "electronLanguages": ["vi", "en-US"],
+    "directories": { "output": "dist", "buildResources": "build-res" },
+    "win": { "icon": "build-res/icon.png" },
+    "portable": { "artifactName": "FaceAttendDesktop.exe" }
+  }
+}
