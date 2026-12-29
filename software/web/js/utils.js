@@ -88,6 +88,15 @@
     if (res.not_you) return { text: "Khuôn mặt không khớp tài khoản đang đăng nhập", tone: "err" };
     if (!res.recognized) return { text: "Không nhận ra (điểm " + (res.score || 0).toFixed(2) + ")", tone: "err" };
     const a = res.attendance || {};
+    if (res.door_opened && !a.recorded) {
+      return { text: `${res.employee.name} – đang trong ca (${a.shift || ""}), đã mở cửa, không ghi thêm công`, tone: "ok" };
+    }
+    if (a.missed_in) {
+      return {
+        text: `${res.employee.name} – chưa chấm vào ca (${a.shift || ""}) mà đã quá nửa ca. Quên chấm thì báo quản trị viên ghi bù, vừa mới đến thì chọn "Vào ca"`,
+        tone: "warn",
+      };
+    }
     if (a.reason === "in_cooldown_20m") {
       return {
         text: `${res.employee.name} – đã chấm vào ca (${a.shift || ""}), khóa chống trùng còn ${a.remaining_min || 20} phút`,
@@ -137,7 +146,7 @@
   const LEAVE_STATUS_VI = { PENDING: "Chờ duyệt", APPROVED: "Đã duyệt", REJECTED: "Từ chối", CANCELLED: "Đã huỷ" };
   const CONTRACT_VI = { PROBATION: "Thử việc", OFFICIAL: "Chính thức", PART_TIME: "Bán thời gian", RESIGNED: "Đã nghỉ việc" };
   const ROLE_VI = { ADMIN: "Quản trị", MANAGER: "Trưởng phòng", EMPLOYEE: "Nhân viên" };
-  const ACCESS_VI = { GRANTED: "Mở cửa", DENIED: "Từ chối", NEED_PIN: "Chờ PIN", NEED_FACE: "Chờ khuôn mặt", FORCED: "Cửa bị cạy", PENDING: "Đang gửi lệnh", FAILED: "Lệnh thất bại" };
+  const ACCESS_VI = { GRANTED: "Mở cửa", DENIED: "Từ chối", NEED_PIN: "Chờ PIN", NEED_FACE: "Chờ khuôn mặt", FORCED: "Cửa bị cạy", CLOSED: "Đóng cửa", PENDING: "Đang gửi lệnh", FAILED: "Lệnh thất bại" };
   /* Màn hình nào hiện cho vai trò nào (phân quyền phía giao diện; server vẫn kiểm tra lại). */
   const VIEWS_BY_ROLE = {
     ADMIN: ["dashboard", "kiosk", "attendance", "report", "employees", "shifts", "leaves", "payroll", "access", "iot", "admins"],
@@ -148,7 +157,7 @@
   function contractLabel(c) { return CONTRACT_VI[c] || c || ""; }
   function roleLabel(r) { return ROLE_VI[r] || r || ""; }
   function accessLabel(r) { return ACCESS_VI[r] || r || ""; }
-  function accessClass(r) { return { GRANTED: "ok", DENIED: "err", FORCED: "err", FAILED: "err" }[r] || "warn"; }
+  function accessClass(r) { return { GRANTED: "ok", DENIED: "err", FORCED: "err", FAILED: "err", CLOSED: "muted" }[r] || "warn"; }
   /* Trạm coi là đang mở khi khoá nhả, khớp với servo và LCD của trạm Wokwi (MO, MO!, DONG). */
   function doorLabel(d) {
     if (d.relay === "OPEN") return "Đang mở";
@@ -194,8 +203,9 @@
     return e;
   }
   /* Hồ sơ còn thiếu bước nào trong luồng quản lý nhân viên (người đã nghỉ thì không nhắc). */
+  function isWorking(e) { return !!e.active && e.contract_type !== "RESIGNED"; }
   function missingSetup(e) {
-    if (!e.active || e.contract_type === "RESIGNED") return [];
+    if (!isWorking(e)) return [];
     const out = [];
     if (!e.department) out.push("phòng ban");
     if (!((e.shift_ids && e.shift_ids.length) || e.shift_id)) out.push("ca làm");
@@ -232,7 +242,7 @@
   }
   return { statusLabel, kindLabel, statusClass, isoDate, formatTime, formatDateVi, escapeHtml,
     validateEmployee, groupByDay, workHours, recognitionMessage,
-    leaveTypeLabel, leaveStatusLabel, leaveStatusClass, contractLabel, roleLabel, doorLabel, relayLabel, deviceKindLabel, openResult, cameraError, accessLabel, accessClass,
+    leaveTypeLabel, leaveStatusLabel, leaveStatusClass, contractLabel, roleLabel, doorLabel, relayLabel, deviceKindLabel, openResult, cameraError, isWorking, accessLabel, accessClass,
     viewsFor, canSee, formatMoney, payrollTotals, validateSalary, missingSetup, minToHHMM, validatePin, normalizeUid, weekdaysBetween, validateLeave,
     LEAVE_TYPES: Object.keys(LEAVE_VI), CONTRACT_TYPES: Object.keys(CONTRACT_VI) };
 });

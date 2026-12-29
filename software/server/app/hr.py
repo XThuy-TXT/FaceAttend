@@ -5,9 +5,10 @@ import calendar
 import os
 from datetime import date, datetime, timedelta
 
-from .db import Database, now_iso
+from .db import Database, is_working, now_iso
 
 LEAVE_TYPES = {"ANNUAL": "Phép năm", "SICK": "Ốm", "PERSONAL": "Việc riêng (không lương)", "UNPAID": "Không lương"}
+AFTER_SHIFT_OUT_MIN = 180  # sau khi hết ca còn được chấm "Kết thúc ca" trong khoảng này
 PAID_LEAVE = {"ANNUAL", "SICK"}
 DEFAULT_SHIFTS = [
     ("Hành chính", "08:00", "17:00", 10),
@@ -67,7 +68,8 @@ class HRService:
     def list_departments(self) -> list[dict]:
         return self.db.rows(
             "SELECT d.*, m.name AS manager_name, "
-            "(SELECT COUNT(*) FROM employees e WHERE e.department=d.name AND e.active=1) AS headcount "
+            "(SELECT COUNT(*) FROM employees e WHERE e.department=d.name AND e.active=1 "
+            "AND COALESCE(e.contract_type,'')<>'RESIGNED') AS headcount "
             "FROM departments d LEFT JOIN employees m ON m.id=d.manager_id ORDER BY d.name")
 
     def upsert_department(self, name: str, manager_id: int | None = None) -> dict:
@@ -91,8 +93,9 @@ class HRService:
         if not self.db.row("SELECT id FROM shifts"):
             for n, s, e, g in DEFAULT_SHIFTS:
                 self.db.q("INSERT INTO shifts(name,start,end,grace) VALUES (?,?,?,?)", (n, s, e, g))
-        elif not self.db.row("SELECT id FROM shifts WHERE name=?", ("Ca đêm",)):
+        elif not self.db.get_meta("night_shift_added") and not self.db.row("SELECT id FROM shifts WHERE name='Ca đêm'"):
             self.db.q("INSERT INTO shifts(name,start,end,grace) VALUES (?,?,?,?)", ("Ca đêm", "22:00", "06:00", 10))
+        self.db.set_meta("night_shift_added", "1")  # chỉ thêm một lần: quản trị viên xoá ca này thì không tạo lại
 
     def list_shifts(self) -> list[dict]:
         rows = self.db.rows(
@@ -101,8 +104,9 @@ class HRService:
             "    SELECT es.employee_id AS eid FROM employee_shifts es WHERE es.shift_id=s.id"
             "    UNION "
             "    SELECT e.id AS eid FROM employees e WHERE e.shift_id=s.id"
-            "  ) x JOIN employees emp ON emp.id=x.eid WHERE emp.active=1"
-            ") AS employees FROM shifts s ORDER BY start, id"
+            "  ) x JOIN employees emp ON emp.id=x.eid WHERE emp.active=1 "
+            "  AND COALESCE(emp.contract_type,'')<>'RESIGNED'"
+            ") AS employees FROM shifts s WHERE COALESCE(s.deleted,0)=0 ORDER BY start, id"
         )
         for r in rows:
             r["overnight"] = hhmm_to_min(r["end"]) < hhmm_to_min(r["start"])
@@ -161,7 +165,7 @@ class HRService:
             return
         loaded = []
         for sid in uniq:
-            r = self.db.row("SELECT * FROM shifts WHERE id=?", (sid,))
+            r = self.db.row("SELECT * FROM shifts WHERE id=? AND COALESCE(deleted,0)=0", (sid,))
             if not r:
                 raise HRError(404, f"Không tìm thấy ca #{sid}")
             loaded.append(self._shift_dict(r))
@@ -169,10 +173,18 @@ class HRService:
             for j in range(i + 1, len(loaded)):
                 self.validate_shift_pair_gap(loaded[i], loaded[j], min_gap_min=min_gap_min)
 
+    def _shift_name(self, name: str, shift_id: int | None = None) -> str:
+        name = name.strip()
+        if not name:
+            raise HRError(422, "Tên ca không được trống")
+        other = self.db.row("SELECT id FROM shifts WHERE name=?", (name,))
+        if other and other["id"] != shift_id:
+            raise HRError(409, "Tên ca đã tồn tại")
+        return name
+
     def create_shift(self, name: str, start: str, end: str, grace: int = 10) -> dict:
         self._validate_shift(start, end, grace)
-        if self.db.row("SELECT id FROM shifts WHERE name=?", (name,)):
-            raise HRError(409, "Tên ca đã tồn tại")
+        name = self._shift_name(name)
         cur = self.db.q("INSERT INTO shifts(name,start,end,grace) VALUES (?,?,?,?)", (name, start, end, grace))
         r = self.db.row("SELECT * FROM shifts WHERE id=?", (cur.lastrowid,))
         r["overnight"] = hhmm_to_min(r["end"]) < hhmm_to_min(r["start"])
@@ -180,8 +192,9 @@ class HRService:
 
     def update_shift(self, shift_id: int, name: str, start: str, end: str, grace: int) -> dict:
         self._validate_shift(start, end, grace)
-        if not self.db.row("SELECT id FROM shifts WHERE id=?", (shift_id,)):
+        if not self.db.row("SELECT id FROM shifts WHERE id=? AND COALESCE(deleted,0)=0", (shift_id,)):
             raise HRError(404, "Không tìm thấy ca")
+        name = self._shift_name(name, shift_id)
         candidate = {"id": shift_id, "name": name, "start": hhmm_to_min(start), "end": hhmm_to_min(end), "grace": grace}
         emp_rows = self.db.rows(
             "SELECT employee_id FROM employee_shifts WHERE shift_id=? "
@@ -200,26 +213,46 @@ class HRService:
         return r
 
     def delete_shift(self, shift_id: int) -> None:
-        self.db.q("DELETE FROM employee_shifts WHERE shift_id=?", (shift_id,))
-        self.db.q("UPDATE employees SET shift_id=NULL WHERE shift_id=?", (shift_id,))
-        self.db.q("DELETE FROM shifts WHERE id=?", (shift_id,))
+        """Ngừng dùng một ca. Ca đã từng dùng được giữ lại dạng ẩn để các ngày cũ vẫn đọc đúng tên và giờ."""
+        sh = self.db.row("SELECT * FROM shifts WHERE id=? AND COALESCE(deleted,0)=0", (shift_id,))
+        if not sh:
+            raise HRError(404, "Không tìm thấy ca")
+        emps = [r["id"] for r in self.db.rows(
+            "SELECT employee_id AS id FROM employee_shifts WHERE shift_id=? "
+            "UNION SELECT id FROM employees WHERE shift_id=?", (shift_id, shift_id))]
+        for emp_id in emps:
+            self.db.set_employee_shift_ids(emp_id, [i for i in self.db.get_employee_shift_ids(emp_id) if i != shift_id])
+        self.db.q("DELETE FROM shift_overrides WHERE shift_id=? AND day>=?", (shift_id, date.today().isoformat()))
+        used = (self.db.row("SELECT 1 FROM attendance WHERE shift_id=?", (shift_id,))
+                or self.db.row("SELECT 1 FROM shift_overrides WHERE shift_id=?", (shift_id,))
+                or self.db.row("SELECT 1 FROM shift_history WHERE ','||shift_ids||',' LIKE ?", (f"%,{shift_id},%",)))
+        if not used:
+            self.db.q("DELETE FROM shifts WHERE id=?", (shift_id,))
+            return
+        name, n = f"{sh['name']} (đã xoá)", 1
+        while self.db.row("SELECT 1 FROM shifts WHERE name=?", (name,)):
+            n += 1
+            name = f"{sh['name']} (đã xoá {n})"
+        self.db.q("UPDATE shifts SET deleted=1, name=? WHERE id=?", (name, shift_id))
 
     def set_override(self, emp_id: int, day: str, shift_id: int | None) -> None:
         if shift_id is None:
             self.db.q("DELETE FROM shift_overrides WHERE employee_id=? AND day=?", (emp_id, day))
         else:
+            self.validate_employee_shifts([shift_id])
             self.db.q("INSERT INTO shift_overrides(employee_id,day,shift_id) VALUES (?,?,?) "
                       "ON CONFLICT(employee_id,day) DO UPDATE SET shift_id=excluded.shift_id", (emp_id, day, shift_id))
 
     def shifts_for(self, emp_id: int, day: str) -> list[dict]:
-        """Danh sách ca áp dụng cho 1 người trong 1 ngày: đổi ca riêng > các ca được gán > mặc định công ty."""
+        """Ca áp dụng cho 1 người trong 1 ngày: đổi ca riêng > ca được gán vào thời điểm đó > mặc định công ty."""
         ov = self.db.row(
             "SELECT s.* FROM shift_overrides o JOIN shifts s ON s.id=o.shift_id WHERE o.employee_id=? AND o.day=?",
             (emp_id, day),
         )
         if ov:
             return [self._shift_dict(ov)]
-        sids = self.db.get_employee_shift_ids(emp_id)
+        past = self.db.assignment_on(emp_id, day)
+        sids = past["ids"] if past else self.db.get_employee_shift_ids(emp_id)
         if sids:
             placeholders = ",".join("?" * len(sids))
             rows = self.db.rows(f"SELECT * FROM shifts WHERE id IN ({placeholders}) ORDER BY start, id", sids)
@@ -242,6 +275,58 @@ class HRService:
     def shift_for(self, emp_id: int, day: str) -> dict:
         """Ca áp dụng chính cho 1 người 1 ngày (giữ tương thích ngược)."""
         return self.shifts_for(emp_id, day)[0]
+
+    def shift_by_id(self, shift_id: int | None) -> dict | None:
+        """Đọc một ca theo mã, kể cả ca đã xoá (dùng cho các ngày cũ)."""
+        r = self.db.row("SELECT * FROM shifts WHERE id=?", (shift_id,)) if shift_id is not None else None
+        return self._shift_dict(r) if r else None
+
+    # ================= ngày phải đi làm =================
+    def is_workday(self, emp_id: int, d: date) -> bool:
+        """Thứ 2 đến thứ 6, hoặc ngày cuối tuần được xếp ca riêng."""
+        return d.weekday() < 5 or bool(self.db.row(
+            "SELECT 1 FROM shift_overrides WHERE employee_id=? AND day=?", (emp_id, d.isoformat())))
+
+    def work_days(self, emp_id: int, d1: date, d2: date) -> list[date]:
+        return [d for d in (d1 + timedelta(days=i) for i in range((d2 - d1).days + 1)) if self.is_workday(emp_id, d)]
+
+    def employment(self, emp: dict) -> tuple[str, str]:
+        """(ngày vào làm, ngày không còn làm nữa hoặc ''). Chưa nhập ngày vào làm thì lấy ngày tạo hồ sơ,
+        hoặc ngày chấm công đầu tiên nếu có công được ghi bù trước đó."""
+        span = self.db.row("SELECT MIN(day) AS a, MAX(day) AS b FROM attendance WHERE employee_id=?", (emp["id"],))
+        created = emp["created_at"][:10]
+        joined = (emp.get("hire_date") or "")[:10] or min(created, span["a"] or created)
+        if is_working(emp):
+            return joined, ""
+        if emp.get("left_on"):
+            return joined, emp["left_on"]
+        last = span["b"]  # hồ sơ đã khoá trước khi có cột left_on: coi như nghỉ sau ngày công cuối
+        return joined, (date.fromisoformat(last) + timedelta(days=1)).isoformat() if last else created
+
+    def _assigned_too_late(self, emp: dict, day: str, sh: dict) -> bool:
+        """Ca được gán (hoặc hồ sơ được tạo) trong ngày, khi ca đó đã bắt đầu rồi: không thể tính vắng."""
+        start = shift_bounds(date.fromisoformat(day), sh["start"], sh["end"])[0].isoformat()
+        if emp["created_at"][:10] == day and start < emp["created_at"]:
+            return True
+        cur = self.db.assignment_on(emp["id"], day)
+        if not cur or cur["set_at"][:10] != day or start >= cur["set_at"] or sh["id"] not in (cur["ids"] or [None]):
+            return False
+        prev = self.db.assignment_on(emp["id"], (date.fromisoformat(day) - timedelta(days=1)).isoformat())
+        return not prev or prev["day_from"] == cur["day_from"] or sh["id"] not in (prev["ids"] or [None])
+
+    def expected_shifts(self, emp: dict, day: str, employment: tuple[str, str] | None = None) -> list[dict]:
+        """Các ca nhân viên phải đi trong ngày. Dùng chung cho Vắng ở tổng quan, bảng chấm công và bảng lương."""
+        joined, left = employment or self.employment(emp)
+        if day < joined or (left and day >= left):
+            return []
+        if not self.is_workday(emp["id"], date.fromisoformat(day)) or self.leave_on(emp["id"], day):
+            return []
+        worked = {r["shift_id"] for r in self.db.rows(
+            "SELECT DISTINCT shift_id FROM attendance WHERE employee_id=? AND day=?", (emp["id"], day))}
+        planned = self.shifts_for(emp["id"], day)
+        if worked - {s["id"] for s in planned}:  # đã đi làm theo ca khác: không đòi thêm ca đang gán
+            return [s for s in planned if s["id"] in worked]
+        return [s for s in planned if s["id"] in worked or not self._assigned_too_late(emp, day, s)]
 
     def schedule(self, day_from: str, days: int, emp_ids: list[int]) -> list[dict]:
         d0 = date.fromisoformat(day_from)
@@ -270,7 +355,7 @@ class HRService:
         except ValueError:
             raise HRError(422, "Tháng phải có dạng YYYY-MM") from None
         emp = self.db.get_employee(emp_id)
-        joined = (emp.get("hire_date") or emp["created_at"])[:10]
+        joined, left = self.employment(emp)
         shifts = {r["id"]: self._shift_dict(r) for r in self.db.rows("SELECT * FROM shifts")}
         records: dict[str, dict] = {}
         for r in reversed(self.db.list_attendance(d1.isoformat(), d2.isoformat(), emp_id, limit=100000)):  # cũ trước
@@ -290,13 +375,18 @@ class HRService:
             planned = self.shifts_for(emp_id, day)
             ids = {s["id"] for s in planned}
             # Ngày nghỉ, hoặc ngày cũ chấm theo ca khác ca đang gán: chỉ hiện ca đã chấm, không báo thiếu.
-            if weekend or leave or day < joined or set(done) - ids:
+            if weekend or leave or day < joined or (left and day >= left) or set(done) - ids:
                 planned = [s for s in planned if s["id"] in done]
             planned += [shifts.get(i) or {"id": i, "name": "Ca đã xoá", "start": 0, "end": 0, "start_str": "", "end_str": "",
                                           "overnight": False} for i in done if i not in ids]
             items = []
             for s in sorted(planned, key=lambda x: x["start"]):
-                late = now >= shift_bounds(d, s["start"], s["end"])[0]
+                start_dt, end_dt = shift_bounds(d, s["start"], s["end"])
+                late = now >= start_dt
+                if late and s["id"] not in done and self._assigned_too_late(emp, day, s):
+                    if now > end_dt:
+                        continue
+                    late = False  # vừa được gán khi ca đang chạy: chưa tính là thiếu
                 item = {"name": s["name"], "start": s["start_str"], "end": s["end_str"], "overnight": s["overnight"],
                         "in": None, "out": None, "minutes_late": 0, "minutes_early": 0,
                         "state": "MISSING" if late else "UPCOMING"}
@@ -315,11 +405,20 @@ class HRService:
         year = year or date.today().year
         emp = self.db.row("SELECT annual_leave_days FROM employees WHERE id=?", (emp_id,))
         quota = float(emp["annual_leave_days"] if emp and emp["annual_leave_days"] is not None else 12)
-        used = self.db.row("SELECT COALESCE(SUM(days),0) AS d FROM leave_requests WHERE employee_id=? AND type='ANNUAL' "
-                           "AND status='APPROVED' AND substr(day_from,1,4)=?", (emp_id, str(year)))["d"]
-        pending = self.db.row("SELECT COALESCE(SUM(days),0) AS d FROM leave_requests WHERE employee_id=? "
-                              "AND type='ANNUAL' AND status='PENDING' AND substr(day_from,1,4)=?",
-                              (emp_id, str(year)))["d"]
+        # Tính theo từng ngày làm việc trong năm: đơn vắt qua năm mới thì mỗi năm trừ phần của mình,
+        # ngày có đi làm thì không mất phép.
+        d1, d2 = date(year, 1, 1), date(year, 12, 31)
+        present = {r["day"] for r in self.db.rows(
+            "SELECT DISTINCT day FROM attendance WHERE employee_id=? AND kind='IN' AND day>=? AND day<=?",
+            (emp_id, d1.isoformat(), d2.isoformat()))}
+        days: dict[str, set[str]] = {"APPROVED": set(), "PENDING": set()}
+        for lv in self.db.rows("SELECT * FROM leave_requests WHERE employee_id=? AND type='ANNUAL' "
+                               "AND status IN ('APPROVED','PENDING') AND day_from<=? AND day_to>=?",
+                               (emp_id, d2.isoformat(), d1.isoformat())):
+            a, b = max(d1, date.fromisoformat(lv["day_from"])), min(d2, date.fromisoformat(lv["day_to"]))
+            days[lv["status"]] |= {d.isoformat() for d in self.work_days(emp_id, a, b)}
+        used = len(days["APPROVED"] - present)
+        pending = len(days["PENDING"] - days["APPROVED"] - present)
         return {"year": year, "quota": quota, "used": used, "pending": pending, "remaining": quota - used}
 
     def create_leave(self, emp_id: int, ltype: str, day_from: str, day_to: str, reason: str = "") -> dict:
@@ -331,16 +430,19 @@ class HRService:
             raise HRError(422, "Ngày phải có dạng YYYY-MM-DD") from None
         if d2 < d1:
             raise HRError(422, "Ngày kết thúc phải từ ngày bắt đầu trở đi")
-        days = len(weekdays_between(d1, d2))
+        work = self.work_days(emp_id, d1, d2)
+        days = len(work)
         if days == 0:
             raise HRError(422, "Khoảng ngày này toàn thứ 7, chủ nhật")
         if self.db.row("SELECT id FROM leave_requests WHERE employee_id=? AND status IN ('PENDING','APPROVED') "
                        "AND day_from<=? AND day_to>=?", (emp_id, day_to, day_from)):
             raise HRError(409, "Trùng với một đơn nghỉ khác")
         if ltype == "ANNUAL":
-            b = self.balance(emp_id, d1.year)
-            if b["remaining"] - b["pending"] < days:
-                raise HRError(422, f"Không đủ phép năm: còn {b['remaining'] - b['pending']:g} ngày, xin {days} ngày")
+            for year in range(d1.year, d2.year + 1):
+                need, b = sum(d.year == year for d in work), self.balance(emp_id, year)
+                left = b["remaining"] - b["pending"]
+                if need and left < need:
+                    raise HRError(422, f"Không đủ phép năm {year}: còn {left:g} ngày, xin {need} ngày")
         cur = self.db.q("INSERT INTO leave_requests(employee_id,type,day_from,day_to,days,reason,created_at) "
                         "VALUES (?,?,?,?,?,?,?)", (emp_id, ltype, day_from, day_to, days, reason, now_iso()))
         return self.get_leave(cur.lastrowid)
@@ -368,6 +470,11 @@ class HRService:
             raise HRError(404, "Không tìm thấy đơn")
         if lv["status"] != "PENDING":
             raise HRError(409, "Đơn đã được xử lý")
+        if approve and self.db.row("SELECT id FROM leave_requests WHERE employee_id=? AND id<>? AND status='APPROVED' "
+                                   "AND day_from<=? AND day_to>=?",
+                                   (lv["employee_id"], leave_id, lv["day_to"], lv["day_from"])):
+            raise HRError(409, "Nhân viên đã có ngày nghỉ được duyệt trùng với đơn này, hãy từ chối đơn "
+                               "hoặc xoá ngày nghỉ đã ghi trước")
         self.db.q("UPDATE leave_requests SET status=?, approver_id=?, note=?, decided_at=? WHERE id=?",
                   ("APPROVED" if approve else "REJECTED", approver_id, note, now_iso(), leave_id))
         return self.get_leave(leave_id)
@@ -394,10 +501,15 @@ class HRService:
             raise HRError(422, "Ngày phải có dạng YYYY-MM-DD") from None
         if d2 < d1:
             raise HRError(422, "Ngày kết thúc phải từ ngày bắt đầu trở đi")
-        if self.db.row("SELECT id FROM leave_requests WHERE employee_id=? AND status='APPROVED' "
-                       "AND day_from<=? AND day_to>=?", (emp_id, day_to, day_from)):
+        same = self.db.row("SELECT status FROM leave_requests WHERE employee_id=? AND status IN ('APPROVED','PENDING') "
+                           "AND day_from<=? AND day_to>=? ORDER BY status", (emp_id, day_to, day_from))
+        if same and same["status"] == "APPROVED":
             raise HRError(409, "Nhân viên đã có ngày nghỉ phép trùng trong khoảng này")
-        days = len(weekdays_between(d1, d2)) or ((d2 - d1).days + 1)
+        if same:
+            raise HRError(409, "Nhân viên đang có đơn xin nghỉ chờ duyệt trùng ngày, hãy duyệt hoặc từ chối đơn đó")
+        days = len(self.work_days(emp_id, d1, d2))
+        if days == 0:
+            raise HRError(422, "Khoảng ngày này toàn thứ 7, chủ nhật, không cần ghi nghỉ")
         now = now_iso()
         cur = self.db.q(
             "INSERT INTO leave_requests(employee_id,type,day_from,day_to,days,reason,status,approver_id,created_at,decided_at) "
@@ -416,35 +528,55 @@ class HRService:
                                "AND day_from<=? AND day_to>=?", (emp_id, d2.isoformat(), d1.isoformat())):
             a = max(d1, date.fromisoformat(lv["day_from"]))
             b = min(d2, date.fromisoformat(lv["day_to"]))
-            for d in weekdays_between(a, b):
+            for d in self.work_days(emp_id, a, b):
                 out[d.isoformat()] = lv["type"]
         return out
+
+    def out_overdue(self, day: str, shift_id: int | None, now: datetime) -> bool:
+        """Đã hết hạn kết thúc ca (sau giờ hết ca 3 tiếng) mà ca vẫn chưa có lượt ra."""
+        s = self.shift_by_id(shift_id)
+        start, end = (s["start"], s["end"]) if s else self.default_shift[:2]
+        return now > shift_bounds(date.fromisoformat(day), start, end)[1] + timedelta(minutes=AFTER_SHIFT_OUT_MIN)
 
     # ================= bảng lương =================
     def payroll(self, month: str, today: date | None = None, employee_id: int | None = None,
                 department: str | None = None) -> list[dict]:
         """Lương tháng = lương ngày × (ngày công + phép có lương) + phụ cấp − phạt đi muộn.
-        Lương ngày = lương cơ bản / số ngày làm việc chuẩn của tháng (thứ 2 - thứ 6)."""
+        Lương ngày = lương cơ bản / số ngày làm việc chuẩn của tháng (thứ 2 - thứ 6).
+        Một lượt vào ca = một ngày công; ca thiếu lượt kết thúc được đếm ở missing_out để quản trị viên xem lại.
+        Người đã nghỉ việc vẫn có tên ở những tháng họ có công hoặc phép có lương."""
         d1, d2 = month_range(month)
-        today = today or date.today()
+        # Hôm nay chỉ tính vắng khi ca đã hết; xem theo ngày cụ thể thì tính trọn ngày đó
+        now = datetime.combine(today + timedelta(days=1), datetime.min.time()) if today else datetime.now()
+        today = today or now.date()
         standard = len(weekdays_between(d1, d2))
         upto = min(d2, today)  # tháng đang chạy: chỉ tính vắng tới hôm nay
-        sql, p = "SELECT * FROM employees WHERE active=1", []
+        sql, p = "SELECT * FROM employees WHERE 1=1", []
         if employee_id:
             sql += " AND id=?"; p.append(employee_id)
         if department is not None:
             sql += " AND department=?"; p.append(department)
         out = []
         for e in self.db.rows(sql + " ORDER BY code", p):
-            att = self.db.rows("SELECT day, status, minutes_off FROM attendance WHERE employee_id=? AND kind='IN' "
-                               "AND day>=? AND day<=?", (e["id"], d1.isoformat(), d2.isoformat()))
+            joined, left = span = self.employment(e)
+            recs = self.db.rows("SELECT day, kind, shift_id, status, minutes_off FROM attendance WHERE employee_id=? "
+                                "AND day>=? AND day<=?", (e["id"], d1.isoformat(), d2.isoformat()))
+            att = [r for r in recs if r["kind"] == "IN"]
+            outs = {(r["day"], r["shift_id"]) for r in recs if r["kind"] == "OUT"}
+            missing_out = sum(1 for k in {(r["day"], r["shift_id"]) for r in att} - outs if self.out_overdue(*k, now))
             present = {a["day"] for a in att}
             late_min = sum(a["minutes_off"] for a in att if a["status"] == "LATE")
-            leaves = self.leave_days_in(e["id"], d1, d2)
+            leaves = {d: t for d, t in self.leave_days_in(e["id"], d1, d2).items() if not left or d < left}
             paid_leave = sum(1 for d, t in leaves.items() if t in PAID_LEAVE and d not in present)
             unpaid_leave = sum(1 for d, t in leaves.items() if t not in PAID_LEAVE and d not in present)
-            worked_days = [d for d in weekdays_between(d1, upto)] if upto >= d1 else []
-            absent = sum(1 for d in worked_days if d.isoformat() not in present and d.isoformat() not in leaves)
+            if left and not present and not paid_leave:
+                continue
+            absent = 0
+            for d in self.work_days(e["id"], d1, upto):
+                if d.isoformat() in present:
+                    continue
+                ends = [shift_bounds(d, s["start"], s["end"])[1] for s in self.expected_shifts(e, d.isoformat(), span)]
+                absent += bool(ends) and max(ends) < now
             base = int(e["base_salary"] or 0)
             daily = base / standard if standard else 0
             gross = daily * (len(present) + paid_leave) + int(e["allowance"] or 0)
@@ -454,7 +586,7 @@ class HRService:
                         "standard_days": standard, "days_present": len(present), "paid_leave": paid_leave,
                         "unpaid_leave": unpaid_leave, "absent": absent, "late_minutes": late_min,
                         "base_salary": base, "allowance": int(e["allowance"] or 0), "daily_rate": round(daily),
-                        "late_penalty": penalty, "net_salary": net})
+                        "late_penalty": penalty, "net_salary": net, "missing_out": missing_out})
         return out
 
 

@@ -9,6 +9,7 @@ from collections import deque
 import csv
 import io
 import re
+import sqlite3
 import threading
 from datetime import date, datetime, timedelta
 from typing import List, Optional
@@ -20,12 +21,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import attcodec
-from .access import AccessService, ascii_line
+from .access import UNLOCK_MS, AccessService, ascii_line
 from .attendance import AttendanceService, parse_kind
 from .auth import AuthError, AuthService, hash_secret, load_secret_key
 from .commands import CommandError, DeviceCommandService
 from .config import ROOT_DIR, Settings, settings as default_settings
-from .db import Database
+from .db import Database, is_working
 from .face_engine import FaceMatcher, decode_image, face_photo, image_quality
 from .hr import LEAVE_TYPES, HRError, HRService, shift_bounds
 from .iot import IoTPublisher
@@ -207,7 +208,8 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
     matcher.load(db.all_embeddings())
     hr = HRService(db, (cfg.shift_start, cfg.shift_end, cfg.grace_minutes))
     att = AttendanceService(db, cfg.shift_start, cfg.shift_end, cfg.grace_minutes, cfg.cooldown_seconds,
-                            shift_resolver=hr.shift_for, leave_resolver=hr.leave_on, shifts_resolver=hr.shifts_for)
+                            shift_resolver=hr.shift_for, leave_resolver=hr.leave_on, shifts_resolver=hr.shifts_for,
+                            expected_resolver=hr.expected_shifts)
     iot = iot or IoTPublisher(cfg.mqtt_host, cfg.mqtt_port, cfg.mqtt_token, cfg.mqtt_topic)
     auth = AuthService(db, load_secret_key(cfg.db_path))
     access = AccessService(db, hr, att, iot)
@@ -227,7 +229,9 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
         shift: str = "",
         status: str = "",
         origin: str = "server",
+        stations: Optional[list[str]] = None,
     ) -> dict:
+        """stations: các trạm được mở cửa; trạm khác phải bỏ qua. None = chỉ là thông báo, trạm nào cũng hiện."""
         with display_lock:
             display_seq["n"] += 1
             evt = {
@@ -242,6 +246,8 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
                 "status": status,
                 "origin": origin,
             }
+            if stations is not None:
+                evt["stations"] = stations
             display_events.append(evt)
             return evt
 
@@ -259,7 +265,8 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
         except AuthError:
             pass  # mã NV trùng tên một tài khoản quản trị: không tạo tài khoản App
 
-    for _emp in db.list_employees():
+    # Hai lượt: lượt đầu trả lại tên đăng nhập cũ của người đã đổi mã, lượt sau cấp cho người mang mã đó
+    for _emp in db.list_employees() * 2:
         ensure_app_account(_emp)
 
     state = {"engine": engine, "engine_error": None}
@@ -445,8 +452,17 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
 
     @app.put("/api/employees/{emp_id}")
     def update_employee(emp_id: int, body: EmployeeUpdate, user: dict = Depends(admin)):
-        load_employee(emp_id, user)
+        old = load_employee(emp_id, user)
         data = body.model_dump(exclude_unset=True)
+        if data.get("code") is not None:
+            data["code"] = data["code"].strip()
+            if not data["code"]:
+                raise HTTPException(422, "Mã và tên nhân viên không được trống")
+            same = db.get_employee_by_code(data["code"])
+            if same and same["id"] != emp_id:
+                raise HTTPException(409, "Mã nhân viên đã tồn tại")
+            if data["code"] != old["code"] and auth.username_taken(data["code"], emp_id):
+                raise HTTPException(409, "Mã này trùng tên đăng nhập của một tài khoản khác")
         data["_id"] = emp_id
         validate_emp(data)
         if "shift_ids" in data and data["shift_ids"] is not None:
@@ -454,6 +470,7 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
         elif "shift_id" in data and data["shift_id"] is not None:
             hr.validate_employee_shifts([data["shift_id"]])
         e = db.update_employee(emp_id, data)
+        ensure_app_account(e)  # tên đăng nhập App đi theo mã nhân viên
         hr.sync_departments()
         matcher.load(db.all_embeddings())
         return e
@@ -529,7 +546,7 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
         if owner_id is not None and score >= cfg.match_threshold:
             owner = db.get_employee(owner_id)
             raise HTTPException(409, f"Gương mặt này đã đăng ký cho nhân viên {owner['code']} – {owner['name']}"
-                                     f"{'' if owner['active'] else ' (đã nghỉ)'}. "
+                                     f"{'' if is_working(owner) else ' (đã nghỉ)'}. "
                                      "Mỗi gương mặt chỉ thuộc một nhân viên.")
         face_id = db.add_embedding(emp_id, vec, face_photo(img, det))
         matcher.load(db.all_embeddings())
@@ -694,7 +711,8 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
                     else "Da ra ca"
                 )
                 kind_vi = "VAO CA" if rec["kind"] == "IN" else "KET THUC CA"
-                access.note_face_unlock(emp)
+                out["door_opened"] = True
+                out["stations"] = access.note_face_unlock(emp)
                 push_display_event(
                     "GRANTED", src_tag,
                     [
@@ -704,6 +722,7 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
                         st_txt if rec["status"] == "EARLY_LEAVE" else f"{st_txt} - Mo cua 5s",
                     ],
                     unlock_ms=5000, code=emp["code"], shift=rec.get("shift", ""), status=rec["status"],
+                    stations=out["stations"],
                 )
                 iot.publish("attendance", {"device_id": device_id, "employee_code": emp["code"],
                                            "employee_name": emp["name"], "kind": rec["kind"],
@@ -711,7 +730,17 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
                                            "shift": rec.get("shift", ""), "score": res.score})
             else:
                 rsn = rec.get("reason", "")
-                if rsn == "in_cooldown_20m":
+                # Đang trong ca thì khuôn mặt mở cửa như thẻ, không ghi thêm công
+                if rsn in ("in_cooldown_20m", "too_early_out", "already_checked_in") and access.face_unlock_due(emp["id"]):
+                    out["door_opened"] = True
+                    out["stations"] = access.note_face_unlock(emp)
+                    push_display_event(
+                        "GRANTED", src_tag,
+                        [f"OK {emp['code']} [{src_tag}]", rec.get("shift", ""), "DANG TRONG CA", "Mo cua 5s"],
+                        unlock_ms=UNLOCK_MS, code=emp["code"], shift=rec.get("shift", ""), status=rsn,
+                        stations=out["stations"],
+                    )
+                elif rsn == "in_cooldown_20m":
                     push_display_event(
                         "INFO", src_tag,
                         [f"{emp['code']} [{src_tag}]", rec.get("shift", ""), "DA CHAM VAO CA", f"Khoa trung {rec.get('remaining_min', 20)}p"],
@@ -738,7 +767,8 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
                 elif rsn == "not_checked_in":
                     push_display_event(
                         "INFO", src_tag,
-                        [f"{emp['code']} [{src_tag}]", rec.get("shift", ""), "CHUA CHAM VAO CA", "Chon VAO CA truoc"],
+                        [f"{emp['code']} [{src_tag}]", rec.get("shift", ""), "CHUA CHAM VAO CA",
+                         "Bao quan tri ghi bu" if rec.get("missed_in") else "Chon VAO CA truoc"],
                         unlock_ms=0, code=emp["code"], shift=rec.get("shift", ""), status=rsn,
                     )
                 elif rsn == "outside_shift_window":
@@ -851,8 +881,9 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
         return {"ok": out.get("recognized", False), "led": led,
                 "name": out.get("employee", {}).get("name", ""),
                 "code": out.get("employee", {}).get("code", ""),
-                # led xanh = nhận ra khuôn mặt; cửa chỉ mở khi lượt chấm công được ghi nhận
-                "unlock_ms": 5000 if out.get("attendance", {}).get("recorded") else 0,
+                # led xanh = nhận ra khuôn mặt; cửa chỉ mở khi vừa ghi công hoặc người đó đang trong ca
+                "unlock_ms": UNLOCK_MS if out.get("door_opened") else 0,
+                "stations": out.get("stations", []),
                 "status": out.get("attendance", {}).get("status", out.get("reason", "")),
                 "kind": out.get("attendance", {}).get("kind") or "",
                 "packet": meta}
@@ -873,7 +904,8 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
     def access_scan(body: ScanIn, x_api_key: str = Header(default="")):
         check_device(x_api_key)
         want = want_kind(body.kind)
-        db.touch_device(body.device_id)
+        if db.row("SELECT id FROM zones WHERE device_id=?", (body.device_id,)):  # trạm lạ không được tự vào danh sách
+            db.touch_device(body.device_id)
         note_station(body.device_id)
         res = access.scan(body.device_id, body.uid, body.pin, kind=want)
         if res.get("decision") in ("GRANTED", "DENIED"):
@@ -916,6 +948,8 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
         """Nhịp trạng thái của trạm (cửa, khoá), bridge chuyển tiếp từ MQTT."""
         check_device(x_api_key)
         commands.note(device_id, body.door, body.relay)
+        if body.door is False:  # lỡ mất tin "đóng cửa" thì nhịp trạng thái bù lại
+            access.door_state[device_id] = "CLOSED"
         return {"ok": True}
 
     # ---------------- mở cửa từ xa ----------------
@@ -953,7 +987,10 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
         if not db.get_employee(employee_id):
             raise HTTPException(404, "Không tìm thấy nhân viên")
         when = datetime.fromisoformat(ts) if ts else None
-        return att.record(employee_id, now=when, device_id="manual", manual=True, kind=want)
+        try:
+            return att.record(employee_id, now=when, device_id="manual", manual=True, kind=want)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
 
     @app.put("/api/attendance/adjust")
     def adjust_attendance(body: AttendanceAdjustIn, user: dict = Depends(admin)):
@@ -972,22 +1009,15 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
             raise HTTPException(404, "Không tìm thấy bản ghi chấm công")
         return {"deleted": att_id}
 
-    @app.get("/api/attendance/overview")
-    def attendance_overview(
-        day_from: Optional[str] = None,
-        day_to: Optional[str] = None,
-        q: str = "",
-        department: str = "",
-        status: str = "",
-        employee_id: Optional[int] = None,
-        user: dict = Depends(staff),
-    ):
+    def overview_rows(user: dict, day_from: Optional[str], day_to: Optional[str], q: str = "", department: str = "",
+                      status: str = "", employee_id: Optional[int] = None) -> list[dict]:
+        """Bảng chấm công: mỗi dòng là một ca, gồm cả ngày nghỉ và ca vắng. Website và tệp CSV dùng chung."""
         d2 = date.fromisoformat(day_to) if day_to else date.today()
         d1 = date.fromisoformat(day_from) if day_from else (d2 - timedelta(days=14))
         s1, s2 = d1.isoformat(), d2.isoformat()
-        shift_map = {s["id"]: s for s in hr.list_shifts()}
+        shift_map = {s["id"]: s for s in db.rows("SELECT * FROM shifts")}  # gồm cả ca đã xoá
 
-        raw = db.list_attendance(s1, s2, employee_id, limit=10000)
+        raw = db.list_attendance(s1, s2, employee_id, limit=1000000)
         grouped: dict[tuple[str, int, Optional[int]], dict] = {}
         by_day_emp: dict[tuple[str, int], list[dict]] = {}
         for r in raw:
@@ -1001,7 +1031,7 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
                 "shift_name": sh_name, "shift_label": sh_label,
                 "code": r["code"], "name": r["name"], "department": r.get("department", ""),
                 "in": None, "out": None, "hours": 0.0, "status": r["status"],
-                "minutes_late": 0, "minutes_early": 0, "record_ids": [], "leave_id": None, "leave_type": "", "reason": "",
+                "minutes_late": 0, "minutes_early": 0, "missing_out": False, "record_ids": [], "leave_id": None, "leave_type": "", "reason": "",
             })
             list_g = by_day_emp.setdefault((r["day"], r["employee_id"]), [])
             if g not in list_g:
@@ -1018,22 +1048,22 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
                 g["out"] = r["ts"]
                 g["minutes_early"] = r["minutes_off"] if r["status"] == "EARLY_LEAVE" else 0
 
+        now_dt = datetime.now()
         rows_out: list[dict] = []
         for g in grouped.values():
             if g["in"] and g["out"]:
                 dt = datetime.fromisoformat(g["out"]) - datetime.fromisoformat(g["in"])
                 g["hours"] = max(0.0, round(dt.total_seconds() / 3600.0, 1))
+            elif g["in"]:
+                g["missing_out"] = hr.out_overdue(g["day"], g["shift_id"], now_dt)
             rows_out.append(g)
 
         # Gộp thêm các ngày nghỉ có phép đã duyệt
-        leave_days: set[tuple[str, int]] = set()
         for lv in hr.list_leaves(status="APPROVED", employee_id=employee_id):
             a = max(d1, date.fromisoformat(lv["day_from"]))
             b = min(d2, date.fromisoformat(lv["day_to"]))
-            cur = a
-            while cur <= b:
+            for cur in hr.work_days(lv["employee_id"], a, b):
                 day_s = cur.isoformat()
-                leave_days.add((day_s, lv["employee_id"]))
                 day_groups = by_day_emp.get((day_s, lv["employee_id"]), [])
                 if day_groups:
                     for dg in day_groups:
@@ -1049,42 +1079,27 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
                         "minutes_late": 0, "record_ids": [], "leave_id": lv["id"],
                         "leave_type": lv["type"], "reason": lv.get("reason", ""),
                     })
-                cur += timedelta(days=1)
 
         # Tự động ghi nhận Vắng không phép (ABSENT) cho các ca đã kết thúc nhưng không chấm công & không nghỉ phép
-        now_dt = datetime.now()
         upto = min(d2, now_dt.date())
-        if d1 <= upto:
-            emps = [
-                e for e in db.list_employees()
-                if e["active"] and (employee_id is None or e["id"] == employee_id)
-            ]
+        for emp in db.list_employees():
+            if employee_id is not None and emp["id"] != employee_id:
+                continue
+            span = hr.employment(emp)
             cur = d1
             while cur <= upto:
                 day_s = cur.isoformat()
-                is_weekend = cur.weekday() >= 5
-                for emp in emps:
-                    if (day_s, emp["id"]) in leave_days:
+                for sh in hr.expected_shifts(emp, day_s, span):
+                    if (day_s, emp["id"], sh["id"]) in grouped or now_dt <= shift_bounds(cur, sh["start"], sh["end"])[1]:
                         continue
-                    has_override = bool(db.row("SELECT 1 FROM shift_overrides WHERE employee_id=? AND day=?", (emp["id"], day_s)))
-                    if is_weekend and not has_override:
-                        continue
-                    for sh in hr.shifts_for(emp["id"], day_s):
-                        _, end_dt = shift_bounds(cur, sh["start"], sh["end"])
-                        if now_dt <= end_dt:
-                            continue
-                        sid = sh.get("id")
-                        has_att = (day_s, emp["id"], sid) in grouped or (day_s, emp["id"], None) in grouped
-                        if has_att:
-                            continue
-                        rows_out.append({
-                            "day": day_s, "employee_id": emp["id"], "shift_id": sid,
-                            "shift_name": sh["name"], "shift_label": sh["label"],
-                            "code": emp["code"], "name": emp["name"], "department": emp.get("department", ""),
-                            "in": None, "out": None, "hours": 0.0, "status": "ABSENT",
-                            "minutes_late": 0, "record_ids": [], "leave_id": None,
-                            "leave_type": "", "reason": "Không chấm công trong ca",
-                        })
+                    rows_out.append({
+                        "day": day_s, "employee_id": emp["id"], "shift_id": sh["id"],
+                        "shift_name": sh["name"], "shift_label": sh["label"],
+                        "code": emp["code"], "name": emp["name"], "department": emp.get("department", ""),
+                        "in": None, "out": None, "hours": 0.0, "status": "ABSENT",
+                        "minutes_late": 0, "record_ids": [], "leave_id": None,
+                        "leave_type": "", "reason": "Không chấm công trong ca",
+                    })
                 cur += timedelta(days=1)
 
         ql = q.strip().lower()
@@ -1100,8 +1115,33 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
         filtered.sort(key=lambda x: (x["day"], x["name"] or "", x.get("shift_name") or ""), reverse=True)
         return filtered
 
+    @app.get("/api/attendance/overview")
+    def attendance_overview(day_from: Optional[str] = None, day_to: Optional[str] = None, q: str = "",
+                            department: str = "", status: str = "", employee_id: Optional[int] = None,
+                            user: dict = Depends(staff)):
+        return overview_rows(user, day_from, day_to, q, department, status, employee_id)
+
+    def attendance_table_csv(rows: list[dict]) -> StreamingResponse:
+        names = {"ON_TIME": "Dung gio", "LATE": "Di muon", "LEAVE": "Nghi phep", "ABSENT": "Vang", "EARLY_LEAVE": "Ve som",
+                 "NORMAL_OUT": "Ra ca"}
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["Ngay", "Ma NV", "Ho ten", "Phong ban", "Ca", "Vao ca", "Ket thuc ca", "So gio", "Trang thai",
+                    "Phut muon", "Phut ve som", "Ghi chu"])
+        for r in rows:
+            note = "Thieu luot ket thuc ca" if r.get("missing_out") else r.get("reason", "")
+            w.writerow([r["day"], r["code"], r["name"], r["department"], r["shift_name"], (r["in"] or "")[11:16],
+                        (r["out"] or "")[11:16], r["hours"] or "", names.get(r["status"], r["status"]),
+                        r["minutes_late"] or "", r.get("minutes_early") or "", note])
+        return StreamingResponse(iter(["\ufeff" + buf.getvalue()]), media_type="text/csv",
+                                 headers={"Content-Disposition": "attachment; filename=chamcong.csv"})
+
     @app.get("/api/attendance/export.csv")
-    def export_csv(day_from: Optional[str] = None, day_to: Optional[str] = None, user: dict = Depends(staff)):
+    def export_csv(day_from: Optional[str] = None, day_to: Optional[str] = None, view: str = "", q: str = "",
+                   department: str = "", status: str = "", user: dict = Depends(staff)):
+        """view=table: đúng các dòng đang lọc ở Bảng chấm công. Bỏ trống: từng lượt quét như trước (bản Desktop cũ dùng)."""
+        if view == "table":
+            return attendance_table_csv(overview_rows(user, day_from, day_to, q, department, status))
         scope = dept_scope(user)
         rows = [r for r in db.list_attendance(day_from, day_to, limit=1000000)
                 if scope is None or r["department"] == scope]
@@ -1128,7 +1168,7 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
                 continue
             if scope is not None and r["department"] != scope:
                 continue
-            r["leave_days"] = len(hr.leave_days_in(r["employee_id"], d1, d2))
+            r["leave_days"] = len(hr.leave_days_in(r["employee_id"], d1, d2).keys() - r.pop("days"))
             out.append(r)
         return out
 
@@ -1216,7 +1256,7 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
 
     @app.get("/api/schedule")
     def schedule(day_from: Optional[str] = None, days: int = 7, user: dict = Depends(staff)):
-        emps = [e for e in db.list_employees() if e["active"] and auth.can_see_employee(user, e)]
+        emps = [e for e in db.list_employees() if is_working(e) and auth.can_see_employee(user, e)]
         rows = hr.schedule(day_from or date.today().isoformat(), min(days, 31), [e["id"] for e in emps])
         by_id = {e["id"]: e for e in emps}
         for r in rows:
@@ -1262,11 +1302,11 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
         buf = io.StringIO()
         w = csv.writer(buf)
         w.writerow(["Ma NV", "Ho ten", "Phong ban", "Ngay chuan", "Ngay cong", "Phep co luong", "Nghi khong luong",
-                    "Vang", "Phut muon", "Luong co ban", "Phu cap", "Luong ngay", "Phat muon", "Thuc linh"])
+                    "Vang", "Phut muon", "Luong co ban", "Phu cap", "Luong ngay", "Phat muon", "Thuc linh", "Ca thieu luot ra"])
         for r in rows:
             w.writerow([r["code"], r["name"], r["department"], r["standard_days"], r["days_present"],
                         r["paid_leave"], r["unpaid_leave"], r["absent"], r["late_minutes"], r["base_salary"],
-                        r["allowance"], r["daily_rate"], r["late_penalty"], r["net_salary"]])
+                        r["allowance"], r["daily_rate"], r["late_penalty"], r["net_salary"], r["missing_out"]])
         return StreamingResponse(iter(["﻿" + buf.getvalue()]), media_type="text/csv",
                                  headers={"Content-Disposition": f"attachment; filename=bangluong-{m}.csv"})
 
@@ -1343,6 +1383,10 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
     @app.exception_handler(HRError)
     async def hr_error(_, exc: HRError):
         return JSONResponse(status_code=exc.status, content={"detail": exc.detail})
+
+    @app.exception_handler(sqlite3.IntegrityError)
+    async def db_error(_, exc):
+        return JSONResponse(status_code=409, content={"detail": "Dữ liệu bị trùng hoặc không còn tồn tại, hãy tải lại trang"})
 
     @app.exception_handler(ValueError)
     async def value_error(_, exc):

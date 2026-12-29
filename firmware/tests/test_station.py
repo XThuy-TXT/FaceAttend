@@ -161,6 +161,18 @@ def test_camera_result_unlocks_only_when_server_says_so():
     assert src == (ROOT / "hardware" / "wokwi" / "sketch.ino").read_text(encoding="utf-8")
 
 
+def test_unlock_only_at_listed_stations_and_no_double_count():
+    """Lệnh mở kèm danh sách trạm; /result chỉ là bản dự phòng, không được đếm trước khi /display tới."""
+    assert wb.Bridge.public_result(200, {"led": "green", "unlock_ms": 5000, "stations": ["station-01"]})["stations"] == ["station-01"]
+    msg = wb.display_message({"decision": "GRANTED", "unlock_ms": 5000, "stations": ["station-01"], "origin": "server"})
+    assert msg["stations"] == ["station-01"] and "stations" not in wb.display_message({"decision": "INFO"})
+    src = (ST / "sketch.ino").read_text(encoding="utf-8")
+    display = src.split('endsWith("/display")', 1)[1].split("return;\n  }", 1)[0]
+    result = src.split('endsWith("/result")', 1)[1].split("return;\n  }", 1)[0]
+    assert "forThisStation" in display and "pendingSince = 0" in display
+    assert "forThisStation" in result and "applyDisplayResult" not in result
+
+
 def test_station_sends_attendance_kind():
     """Phím B chọn loại chấm công; bridge chuyển IN/OUT sang server, AUTO hoặc giá trị lạ thì bỏ qua."""
     srv = FakeServer([(200, {"decision": "GRANTED", "lines": [], "employee": EMP})] * 3)

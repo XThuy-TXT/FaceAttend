@@ -66,6 +66,11 @@ test("nhãn tiếng Việt", () => {
   assert.strictEqual(U.roleLabel("MANAGER"), "Trưởng phòng");
   assert.strictEqual(U.accessLabel("NEED_FACE"), "Chờ khuôn mặt");
   assert.strictEqual(U.accessClass("FORCED"), "err");
+  assert.strictEqual(U.accessLabel("CLOSED"), "Đóng cửa");
+  const res = (o, a) => ({ recognized: true, employee: { name: "An" }, attendance: { recorded: false, shift: "Ca sáng", ...a }, ...o });
+  assert.match(U.recognitionMessage(res({ door_opened: true }, { reason: "too_early_out" })).text, /đã mở cửa, không ghi thêm công/);
+  assert.match(U.recognitionMessage(res({}, { reason: "not_checked_in", missed_in: true })).text, /quản trị viên ghi bù/);
+  assert.match(U.recognitionMessage(res({}, { reason: "not_checked_in" })).text, /chưa thể kết thúc ca/);
   assert.strictEqual(U.minToHHMM(485), "08:05");
 });
 
@@ -75,4 +80,10 @@ test("missingSetup: báo bước còn thiếu, bỏ qua người đã nghỉ", (
   assert.deepEqual(U.missingSetup({ active: 1, shift_ids: [], faces: 0, base_salary: 0 }), ["phòng ban", "ca làm", "khuôn mặt", "lương"]);
   assert.deepEqual(U.missingSetup({ active: 0 }), []);
   assert.deepEqual(U.missingSetup({ active: 1, contract_type: "RESIGNED" }), []);
+});
+
+test("đã nghỉ việc theo hợp đồng hoặc trạng thái thì không còn là đang làm", () => {
+  assert.strictEqual(U.isWorking({ active: 1, contract_type: "FULL_TIME" }), true);
+  assert.strictEqual(U.isWorking({ active: 1, contract_type: "RESIGNED" }), false);
+  assert.strictEqual(U.isWorking({ active: 0, contract_type: "FULL_TIME" }), false);
 });

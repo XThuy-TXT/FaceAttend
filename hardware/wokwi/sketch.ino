@@ -83,6 +83,14 @@ unsigned long alarmLedUntil = 0;
 unsigned long flashLedUntil = 0;
 unsigned long lastCamMs = 0;
 unsigned long lastDisplayMs = 0;
+
+// Ket qua /result dang cho xem /display cung luot co toi khong
+const unsigned long RESULT_WAIT_MS = 1500;
+unsigned long pendingSince = 0;
+unsigned long pendingUnlock = 0;
+String pendingDecision = "";
+String pendingLines[4] = {"", "", "", ""};
+
 unsigned long lastHb = 0;
 unsigned long lastMqttTry = 0;
 int lastDoor = -1;
@@ -327,6 +335,15 @@ void applyDisplayResult(const String &decision, const String &src, String lines[
   drawStatus();
 }
 
+// Lenh mo cua co kem danh sach tram: chi tram co ten moi duoc mo. Khong kem thi la thong bao chung.
+bool forThisStation(JsonArray stations) {
+  if (stations.isNull()) return true;
+  for (JsonVariant v : stations) {
+    if (String(v | "") == STATION_ID) return true;
+  }
+  return false;
+}
+
 void handleMqttMessage(char *topic, byte *payload, unsigned int len) {
   StaticJsonDocument<768> doc;
   if (deserializeJson(doc, payload, len)) return;
@@ -334,6 +351,12 @@ void handleMqttMessage(char *topic, byte *payload, unsigned int len) {
 
   // 1. Kenh dong bo 2 chieu chung (Web Kiosk Face AI / Desktop / ESP32-CAM)
   if (tp.endsWith("/display")) {
+    pendingSince = 0;  // da co ket qua day du, bo ban du phong tu /result (tranh dem va bao 2 lan)
+    if (!forThisStation(doc["stations"].as<JsonArray>())) {
+      lastDisplayMs = millis();
+      if (uiState == ST_WAIT_REPLY) drawReady();
+      return;
+    }
     String dec = doc["decision"] | "INFO";
     String src = doc["source"] | "FACE";
     String ls[4] = {"", "", "", ""};
@@ -349,6 +372,7 @@ void handleMqttMessage(char *topic, byte *payload, unsigned int len) {
   // 2. Ket qua fallback tu kenh Camera /trigger cu
   if (tp.endsWith("/result")) {
     if (millis() - lastDisplayMs < 1500) return;  // Tranh ghi de su kien /display vua toi
+    if (!forThisStation(doc["stations"].as<JsonArray>())) return;
     const char *led = doc["led"] | "red";
     const char *st = doc["status"] | "";
     const char *code = doc["code"] | "";
@@ -356,13 +380,14 @@ void handleMqttMessage(char *topic, byte *payload, unsigned int len) {
     unsigned long ul = doc["unlock_ms"] | 0;
     bool known = String(led) == "green";
     bool granted = known && ul > 0;
-    String ls[4] = {
-      String(code[0] ? code : "CHUA RO") + " [CAM]",
-      String("TT: ") + st,
-      granted ? "CHAM CONG THANH CONG" : (known ? "KHONG MO CUA" : "TU CHOI / CHONG GIA"),
-      ""
-    };
-    applyDisplayResult(granted ? "GRANTED" : (known ? "INFO" : "DENIED"), "CAM", ls, granted ? ul : 0);
+    // /result thuong toi truoc /display cua cung mot luot. Giu lai, chi dung khi /display khong toi.
+    pendingLines[0] = String(code[0] ? code : "CHUA RO") + " [CAM]";
+    pendingLines[1] = String("TT: ") + st;
+    pendingLines[2] = granted ? "HOP LE - MO CUA" : (known ? "KHONG MO CUA" : "TU CHOI / CHONG GIA");
+    pendingLines[3] = "";
+    pendingDecision = granted ? "GRANTED" : (known ? "INFO" : "DENIED");
+    pendingUnlock = granted ? ul : 0;
+    pendingSince = millis();
     return;
   }
 
@@ -491,6 +516,10 @@ void loop() {
   if (flashLedUntil && now > flashLedUntil) {
     digitalWrite(PIN_FLASH, LOW);
     flashLedUntil = 0;
+  }
+  if (pendingSince && millis() - pendingSince > RESULT_WAIT_MS) {
+    pendingSince = 0;
+    applyDisplayResult(pendingDecision, "CAM", pendingLines, pendingUnlock);
   }
   if (uiState == ST_WAIT_REPLY && now - waitReplySince > 15000) {
     String errLs[4] = {"MAT KET NOI BRIDGE", "Khong nhan phan hoi", "Kiem tra server 8000", "va wokwi_bridge.py"};

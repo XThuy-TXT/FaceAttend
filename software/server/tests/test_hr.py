@@ -14,6 +14,9 @@ def env():
     db.create_employee({"code": "NV1", "name": "An", "department": "IT", "base_salary": 22_000_000,
                         "allowance": 1_000_000})
     db.create_employee({"code": "NV2", "name": "Bình", "department": "IT"})
+    # Hồ sơ có từ trước tháng đang tính, để kết quả không phụ thuộc giờ chạy test
+    db._q("UPDATE employees SET created_at='2026-11-30T08:00:00'")
+    db._q("UPDATE shift_history SET set_at='2026-11-30T08:00:00'")
     hr = HRService(db, (480, 1020, 10))
     hr.ensure_default_shifts()
     att = AttendanceService(db, 480, 1020, 10, 60, shift_resolver=hr.shift_for, leave_resolver=hr.leave_on)

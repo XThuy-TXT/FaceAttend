@@ -59,7 +59,8 @@ Thiết kế giữ nguyên nguyên tắc ADR-004: **một API cho mọi giao di�
 Thứ tự ưu tiên để xác định ca của một người trong một ngày: **đổi ca riêng ngày đó → ca mặc định của người đó → giờ chung của công ty** (`FA_SHIFT_START/END/GRACE`). Ca được lưu bằng phút trong ngày, và bắt buộc `start < end` (chưa hỗ trợ ca qua đêm).
 
 ## Nghỉ phép
-- Số ngày tính bằng ngày T2–T6 trong khoảng (`weekdays_between`).
+- Số ngày tính bằng ngày T2–T6 trong khoảng, cộng ngày cuối tuần được xếp ca riêng (`work_days`). Đơn vắt qua hai năm thì mỗi năm trừ phần của mình; ngày có đi làm thì không mất phép.
+- Không ghi nghỉ thủ công và không duyệt đơn nếu trùng ngày nghỉ khác, để không trừ phép hai lần.
 - Từ chối khi: loại sai, ngày ngược, toàn cuối tuần, **trùng** một đơn đang chờ hoặc đã duyệt (409), phép năm vượt số còn lại (tính cả đơn đang chờ).
 - Trạng thái: `PENDING → APPROVED | REJECTED`. Người gửi có thể huỷ khi còn `PENDING` (thành `CANCELLED`).
 - Phép năm và ốm **có lương**; việc riêng và không lương thì không.
@@ -70,7 +71,7 @@ standard_days = số ngày T2–T6 của tháng
 daily_rate    = base_salary / standard_days
 net_salary    = làm_tròn_nghìn( daily_rate × (days_present + paid_leave) + allowance − late_minutes × FA_LATE_PENALTY )
 ```
-`FA_LATE_PENALTY` mặc định 1 000 đ/phút. Với tháng đang chạy, cột "vắng" chỉ đếm tới hôm nay. Ví dụ đã kiểm thử: lương 22 000 000, tháng 12/2026 có 23 ngày chuẩn, đi làm 3 ngày (muộn 20 phút), nghỉ phép năm 2 ngày, phụ cấp 1 000 000 → 22 000 000/23 × 5 + 1 000 000 − 20 000 = **5 763 000 đ**.
+`FA_LATE_PENALTY` mặc định 1 000 đ/phút. Với tháng đang chạy, cột "vắng" chỉ đếm từ ngày vào làm tới các ca đã hết. Một lượt vào ca là một ngày công; `missing_out` đếm các ca thiếu lượt kết thúc. Người đã nghỉ việc vẫn có tên ở tháng họ có công. Ví dụ đã kiểm thử: lương 22 000 000, tháng 12/2026 có 23 ngày chuẩn, đi làm 3 ngày (muộn 20 phút), nghỉ phép năm 2 ngày, phụ cấp 1 000 000 → 22 000 000/23 × 5 + 1 000 000 − 20 000 = **5 763 000 đ**.
 
 ## Kiểm soát ra vào: quyết định của `AccessService.scan`
 ```

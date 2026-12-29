@@ -70,6 +70,19 @@ CREATE TABLE IF NOT EXISTS employee_shifts (
     shift_id INTEGER NOT NULL REFERENCES shifts(id) ON DELETE CASCADE,
     PRIMARY KEY (employee_id, shift_id)
 );
+-- Ca được gán theo thời gian: dòng có day_from lớn nhất mà <= ngày cần xem là ca của ngày đó.
+-- Nhân viên chưa đổi ca lần nào thì không có dòng nào, dùng employee_shifts.
+CREATE TABLE IF NOT EXISTS shift_history (
+    employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    day_from TEXT NOT NULL,       -- '' = từ đầu
+    shift_ids TEXT NOT NULL,      -- '1,3'; '' = giờ chung của công ty
+    set_at TEXT DEFAULT '',       -- lúc quản trị viên bấm lưu
+    PRIMARY KEY (employee_id, day_from)
+);
+CREATE TABLE IF NOT EXISTS app_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS leave_requests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
@@ -135,12 +148,18 @@ EMP_V2_COLUMNS = {
     "pin_hash": "TEXT DEFAULT ''",
     "annual_leave_days": "REAL DEFAULT 12",
     "shift_id": "INTEGER",
+    "left_on": "TEXT DEFAULT ''",                  # ngày bị khoá hồ sơ / chuyển sang RESIGNED, tự ghi
 }
 
 EMP_FIELDS = ("code", "name", "department", "position", "email", "phone", "active",
               "hire_date", "contract_type", "base_salary", "allowance", "rfid_uid", "annual_leave_days", "shift_id")
 EMP_DEFAULTS = {"active": 1, "contract_type": "OFFICIAL", "base_salary": 0, "allowance": 0,
                 "annual_leave_days": 12, "shift_id": None}
+
+
+def is_working(emp: dict) -> bool:
+    """Còn làm việc: hồ sơ đang mở và hợp đồng chưa chuyển sang "Đã nghỉ việc"."""
+    return bool(emp["active"]) and emp.get("contract_type") != "RESIGNED"
 
 
 def normalize_uid(uid: str) -> str:
@@ -214,6 +233,8 @@ class Database:
         for col in ("original_ts", "edited_by"):  # vết khi quản trị viên sửa giờ đã chấm
             if col not in acols:
                 self._conn.execute(f"ALTER TABLE attendance ADD COLUMN {col} TEXT")
+        if "deleted" not in {r[1] for r in self._conn.execute("PRAGMA table_info(shifts)")}:
+            self._conn.execute("ALTER TABLE shifts ADD COLUMN deleted INTEGER DEFAULT 0")
         if "photo" not in {r[1] for r in self._conn.execute("PRAGMA table_info(face_embeddings)")}:
             self._conn.execute("ALTER TABLE face_embeddings ADD COLUMN photo BLOB")
         # Di trú cột shift_id cũ của nhân viên sang bảng nhiều-nhiều employee_shifts
@@ -259,11 +280,42 @@ class Database:
                 return [emp["shift_id"]]
         return ids
 
-    def set_employee_shift_ids(self, emp_id: int, shift_ids: list[int]) -> None:
+    def assignment_on(self, emp_id: int, day: str) -> dict | None:
+        """Dòng lịch sử gán ca áp dụng cho ngày này; None = chưa từng đổi ca."""
+        r = self.row("SELECT * FROM shift_history WHERE employee_id=? AND day_from<=? ORDER BY day_from DESC LIMIT 1",
+                     (emp_id, day))
+        if r:
+            r["ids"] = [int(x) for x in r["shift_ids"].split(",") if x]
+        return r
+
+    def _track_shift_change(self, emp_id: int, new_ids: list[int], at: datetime) -> None:
+        """Ca mới chỉ tính từ ngày gán; các ngày trước vẫn theo ca cũ.
+        Lần gán đầu tiên, hoặc gán ngay trong ngày tạo hồ sơ, thì áp dụng cho mọi ngày."""
+        old = self.get_employee_shift_ids(emp_id)
+        if sorted(old) == sorted(new_ids):
+            return
+        today, at_iso = at.date().isoformat(), at.replace(microsecond=0).isoformat()
+        cur = self.assignment_on(emp_id, today)
+        created = self.row("SELECT created_at FROM employees WHERE id=?", (emp_id,))["created_at"][:10]
+        if cur is None:
+            day_from = "" if not old or created == today else today
+            if day_from:
+                self._q("INSERT INTO shift_history(employee_id,day_from,shift_ids) VALUES (?,'',?)",
+                        (emp_id, ",".join(map(str, old))))
+        else:
+            day_from = "" if not cur["day_from"] and cur["set_at"][:10] == today else today
+        self._q("INSERT INTO shift_history(employee_id,day_from,shift_ids,set_at) VALUES (?,?,?,?) "
+                "ON CONFLICT(employee_id,day_from) DO UPDATE SET shift_ids=excluded.shift_ids, set_at=excluded.set_at",
+                (emp_id, day_from, ",".join(map(str, new_ids)), at_iso))
+
+    def set_employee_shift_ids(self, emp_id: int, shift_ids: list[int], at: datetime | None = None,
+                               track: bool = True) -> None:
         uniq: list[int] = []
         for sid in shift_ids:
             if sid is not None and int(sid) not in uniq:
                 uniq.append(int(sid))
+        if track:
+            self._track_shift_change(emp_id, uniq, at or datetime.now())
         with self._lock:
             self._conn.execute("DELETE FROM employee_shifts WHERE employee_id=?", (emp_id,))
             for sid in uniq:
@@ -290,9 +342,9 @@ class Database:
             (*[vals[k] for k in EMP_FIELDS], now_iso()))
         emp_id = cur.lastrowid
         if shift_ids is not None:
-            self.set_employee_shift_ids(emp_id, shift_ids)
+            self.set_employee_shift_ids(emp_id, shift_ids, track=False)
         elif vals["shift_id"] is not None:
-            self.set_employee_shift_ids(emp_id, [vals["shift_id"]])
+            self.set_employee_shift_ids(emp_id, [vals["shift_id"]], track=False)
         return self.get_employee(emp_id)
 
     def get_employee(self, emp_id: int) -> dict | None:
@@ -336,15 +388,23 @@ class Database:
         shift_ids = data.get("shift_ids")
         sets = [(k, data[k]) for k in EMP_FIELDS if k in data and (data[k] is not None or k == "shift_id")]
         sets = [(k, normalize_uid(v) if k == "rfid_uid" else v) for k, v in sets]
-        if sets:
-            self._q(f"UPDATE employees SET {', '.join(k + '=?' for k, _ in sets)} WHERE id=?",
-                    (*[v for _, v in sets], emp_id))
+        # Ghi lịch sử ca trước khi cột shift_id bị đổi, nếu không sẽ mất ca cũ
         if has_shift_ids:
             self.set_employee_shift_ids(emp_id, shift_ids)
         elif "shift_id" in data:
-            sid = data["shift_id"]
-            self.set_employee_shift_ids(emp_id, [sid] if sid is not None else [])
-        return self.get_employee(emp_id)
+            self.set_employee_shift_ids(emp_id, [data["shift_id"]] if data["shift_id"] is not None else [])
+        if has_shift_ids:
+            sets = [(k, v) for k, v in sets if k != "shift_id"]
+        before = self.row("SELECT active, contract_type FROM employees WHERE id=?", (emp_id,))
+        if sets:
+            self._q(f"UPDATE employees SET {', '.join(k + '=?' for k, _ in sets)} WHERE id=?",
+                    (*[v for _, v in sets], emp_id))
+        emp = self.get_employee(emp_id)
+        if before and emp and is_working(before) != is_working(emp):
+            left = "" if is_working(emp) else now_iso()[:10]
+            self._q("UPDATE employees SET left_on=? WHERE id=?", (left, emp_id))
+            emp["left_on"] = left
+        return emp
 
     def delete_employee(self, emp_id: int) -> bool:
         return self._q("DELETE FROM employees WHERE id=?", (emp_id,)).rowcount > 0
@@ -372,13 +432,23 @@ class Database:
 
     def all_embeddings(self) -> list[tuple[int, np.ndarray]]:
         rows = self._q("SELECT f.employee_id, f.vector FROM face_embeddings f "
-                       "JOIN employees e ON e.id=f.employee_id WHERE e.active=1").fetchall()
+                       "JOIN employees e ON e.id=f.employee_id "
+                       "WHERE e.active=1 AND COALESCE(e.contract_type,'')<>'RESIGNED'").fetchall()
         return [(r["employee_id"], np.frombuffer(r["vector"], dtype=np.float32)) for r in rows]
 
     def embeddings_of_others(self, emp_id: int) -> list[tuple[int, np.ndarray]]:
         """Ảnh mặt của mọi nhân viên khác, kể cả người đã nghỉ (họ có thể được kích hoạt lại)."""
         rows = self._q("SELECT employee_id, vector FROM face_embeddings WHERE employee_id<>?", (emp_id,)).fetchall()
         return [(r["employee_id"], np.frombuffer(r["vector"], dtype=np.float32)) for r in rows]
+
+    # ---------- cờ nội bộ ----------
+    def get_meta(self, key: str) -> str:
+        r = self.row("SELECT value FROM app_meta WHERE key=?", (key,))
+        return r["value"] if r else ""
+
+    def set_meta(self, key: str, value: str) -> None:
+        self._q("INSERT INTO app_meta(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (key, value))
 
     # ---------- chấm công ----------
     def add_attendance(self, rec: dict) -> dict:

@@ -161,10 +161,16 @@ class AuthService:
 
     def ensure_employee_account(self, emp: dict) -> dict:
         """Mỗi nhân viên có tài khoản: tên đăng nhập = mã NV, mật khẩu mặc định 123456."""
-        u = self.db.row("SELECT id FROM users WHERE employee_id=?", (emp["id"],))
+        u = self.db.row("SELECT id, username FROM users WHERE employee_id=?", (emp["id"],))
         if u:
+            if u["username"] != emp["code"] and not self.username_taken(emp["code"], emp["id"]):
+                self.db.q("UPDATE users SET username=? WHERE id=?", (emp["code"], u["id"]))  # mã NV đã đổi
             return self.get_user(u["id"])
         return self.create_user(emp["code"], DEFAULT_EMPLOYEE_PASSWORD, "EMPLOYEE", emp["id"], must_change=True)
+
+    def username_taken(self, username: str, employee_id: int) -> bool:
+        return bool(self.db.row("SELECT 1 FROM users WHERE username=? AND (employee_id IS NULL OR employee_id<>?)",
+                                (username, employee_id)))
 
     def employee_blocked(self, employee_id: int | None) -> bool:
         """Tài khoản nhân viên chỉ dùng được khi hồ sơ còn hoạt động và chưa nghỉ việc."""

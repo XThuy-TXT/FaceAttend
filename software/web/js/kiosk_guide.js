@@ -103,6 +103,17 @@
       };
     }
     const att = res.attendance || {};
+    if (res.door_opened && !att.recorded) {
+      return { stageClass: "state-ok", hudText: "Đang trong ca — đã mở cửa, không ghi thêm công", activeStep: "done", tone: "ok" };
+    }
+    if (att.missed_in) {
+      return {
+        stageClass: "state-align",
+        hudText: `Chưa ghi: đã quá nửa ca mà chưa vào ca — báo quản trị viên ghi bù`,
+        activeStep: "done",
+        tone: "warn",
+      };
+    }
     if (att.reason === "outside_shift_window") {
       return {
         stageClass: "state-spoof",

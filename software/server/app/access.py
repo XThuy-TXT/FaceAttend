@@ -12,12 +12,13 @@ import unicodedata
 from datetime import datetime, timedelta
 
 from .auth import verify_secret
-from .db import Database, normalize_uid
-from .hr import shift_bounds
+from .db import Database, is_working, normalize_uid
+from .hr import HRError, shift_bounds
 
 FACE_WINDOW_S = 20
 UNLOCK_MS = 5000
 FORCED_GRACE_S = 10
+REOPEN_GAP_S = 60
 SHIFT_MARGIN_MIN = 30
 
 
@@ -34,6 +35,8 @@ class AccessService:
         self.recent_faces: dict[int, tuple[float, str]] = {}
         self.last_unlock: dict[str, float] = {}
         self.fail_streak: dict[str, list[float]] = {}
+        self.face_unlocks: dict[int, float] = {}   # nhân viên -> lần gần nhất mở cửa bằng mặt
+        self.door_state: dict[str, str] = {}       # trạm -> CLOSED | OPEN (mở hợp lệ) | FORCED
 
     # ================= khu vực & quyền =================
     def list_zones(self) -> list[dict]:
@@ -54,8 +57,16 @@ class AccessService:
         fields = ("name", "device_id", "camera_id", "require_face", "require_pin", "only_in_shift",
                   "is_entrance", "all_staff")
         vals = [data.get(k, 0 if k not in ("name", "device_id", "camera_id") else "") for k in fields]
-        if not str(vals[0]).strip():
+        vals[:3] = [str(v or "").strip() for v in vals[:3]]
+        if not vals[0]:
             raise ValueError("Tên khu vực không được trống")
+        other = self.db.row("SELECT id FROM zones WHERE name=? AND id<>?", (vals[0], zone_id or 0))
+        if other:
+            raise HRError(409, "Tên khu vực đã tồn tại")
+        if vals[1]:
+            other = self.db.row("SELECT name FROM zones WHERE device_id=? AND id<>?", (vals[1], zone_id or 0))
+            if other:
+                raise HRError(409, f"Trạm {vals[1]} đã gắn cho khu vực {other['name']}, mỗi trạm chỉ gắn một cửa")
         if zone_id:
             self.db.q(f"UPDATE zones SET {', '.join(k + '=?' for k in fields)} WHERE id=?", (*vals, zone_id))
         else:
@@ -84,12 +95,20 @@ class AccessService:
         """Mọi cách mở cửa hợp lệ phải gọi hàm này TRƯỚC khi ra lệnh mở, nếu không door() sẽ báo cửa bị cạy."""
         self.last_unlock[device_id] = self.clock()
 
-    def note_face_unlock(self, emp: dict) -> None:
-        """Chấm công bằng khuôn mặt mở cửa chính. Lệnh mở phát tới mọi trạm nên ghi nhận cho mọi cửa chính;
-        khu vực hạn chế không được tính, vì vào đó phải quẹt thẻ/PIN."""
+    def face_unlock_due(self, emp_id: int) -> bool:
+        """Camera quét lặp cùng một người thì không mở cửa liên tục, mỗi lần mở cách nhau ít nhất REOPEN_GAP_S."""
+        return self.clock() - self.face_unlocks.get(emp_id, -1e9) >= REOPEN_GAP_S
+
+    def note_face_unlock(self, emp: dict) -> list[str]:
+        """Khuôn mặt mở cửa chính; trả về các trạm được mở. Khu vực hạn chế không được tính,
+        vì vào đó phải quẹt thẻ/PIN."""
+        self.face_unlocks[emp["id"]] = self.clock()
+        stations = []
         for zone in self.db.rows("SELECT * FROM zones WHERE is_entrance=1 AND device_id<>''"):
             self.note_unlock(zone["device_id"])
             self._log(zone, emp, "", "FACE", "GRANTED", "", zone["device_id"])
+            stations.append(zone["device_id"])
+        return stations
 
     def _log(self, zone, emp, uid, method, result, reason, device_id) -> None:
         self.db.q("INSERT INTO access_logs(ts,zone_id,employee_id,uid,method,result,reason,device_id) "
@@ -122,7 +141,7 @@ class AccessService:
         method = "RFID"
         if not emp:
             return self._deny(zone, None, uid, method, "Thẻ chưa đăng ký", device_id, ["THE KHONG HOP LE", uid])
-        if not emp["active"] or emp.get("contract_type") == "RESIGNED":
+        if not is_working(emp):
             return self._deny(zone, emp, uid, method, "Nhân viên đã nghỉ việc", device_id,
                               [emp["name"], "Tai khoan da khoa"])
         allowed = zone["all_staff"] or self.db.row(
@@ -134,7 +153,7 @@ class AccessService:
         if zone["only_in_shift"]:
             active_shs = []
             in_any_shift = False
-            for d_off in (-1, 0):
+            for d_off in (-1, 0, 1):  # +1: ca bắt đầu 00:00 cho vào trước 30 phút, tức là từ tối hôm trước
                 d_str = (now_dt.date() + timedelta(days=d_off)).isoformat()
                 for sh in self.hr.shifts_for(emp["id"], d_str):
                     if d_off == 0:
@@ -204,6 +223,9 @@ class AccessService:
         self.note_unlock(device_id)
         self._log(zone, emp, uid, method, "GRANTED", "", device_id)
         lines = [f"Xin chao {emp['name'].split()[-1]}", zone["name"]]
+        if att and att.get("missed_in"):
+            lines = [lines[0], att_line]
+            att_line = "Bao quan tri ghi bu"
         if att_line:
             lines.append(att_line)
         lines.append(f"Phep con: {bal['remaining']:g} ngay")
@@ -213,12 +235,19 @@ class AccessService:
 
     def door(self, device_id: str, is_open: bool) -> dict:
         zone = self.db.row("SELECT * FROM zones WHERE device_id=?", (device_id,))
+        was = self.door_state.get(device_id)
         if not is_open:
+            self.door_state[device_id] = "CLOSED"
+            if was == "CLOSED":  # trạm nối lại mạng gửi lại trạng thái cũ
+                return {"alert": False}
             self._log(zone, None, "", "DOOR", "CLOSED", "", device_id)
             return {"alert": False}
         recent = self.clock() - self.last_unlock.get(device_id, -1e9) <= FORCED_GRACE_S
-        if recent:
+        # Cửa vốn đang mở hợp lệ: trạm mất mạng rồi nối lại sẽ báo "mở" lần nữa, không phải bị cạy
+        if recent or was == "OPEN":
+            self.door_state[device_id] = "OPEN"
             return {"alert": False}
+        self.door_state[device_id] = "FORCED"
         self._log(zone, None, "", "DOOR", "FORCED", "Cửa mở khi chưa xác thực", device_id)
         self.iot.publish("door_forced", {"device_id": device_id, "zone": zone["name"] if zone else ""})
         return {"alert": True, "lines": ["CANH BAO", "Cua bi mo trai phep"]}

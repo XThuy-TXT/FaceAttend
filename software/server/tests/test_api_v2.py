@@ -105,6 +105,7 @@ def test_face_checkin_unlock_is_not_reported_as_forced(client, jpeg_factory):
     client.post(f"/api/employees/{emp['id']}/faces", files={"image": ("f.jpg", jpeg_factory((0, 0, 255)), "image/jpeg")})
 
     def open_door(station="station-01"):
+        client.post("/api/access/door", json={"device_id": station, "open": False}, headers=KEY)  # cửa đóng rồi mới mở lại
         return client.post("/api/access/door", json={"device_id": station, "open": True}, headers=KEY).json()["alert"]
 
     def face_frame(color=(0, 0, 255)):

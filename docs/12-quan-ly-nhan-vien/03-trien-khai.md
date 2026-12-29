@@ -3,7 +3,7 @@
 ## Nâng cấp từ bản 1
 1. Chép mã mới đè lên thư mục cũ (giữ nguyên `server/data/`).
 2. Chạy `run_server.bat`. Lần đầu server tự động: thêm cột/bảng mới vào CSDL cũ, tạo `admin/admin123`, tạo tài khoản `<mã NV>/123456` cho mọi nhân viên, tạo 3 ca mặc định và 1 khu vực là *Cửa chính* = `station-01`. Muốn có cửa khác thì thêm ở Website → *Ra vào & RFID*.
-3. `run_server.bat` chạy lại `seed_demo.py` (an toàn khi chạy nhiều lần). Script này bổ sung lương, thẻ RFID, PIN `1234`, ca và 2 đơn nghỉ mẫu cho 5 nhân viên demo.
+3. `run_server.bat` gọi `seed_demo.py`, tệp này chỉ tạo dữ liệu ở lần đầu, khi hệ thống chưa có nhân viên nào; đã có dữ liệu thì không thêm, không ghi đè. Dữ liệu mẫu gồm lương, thẻ RFID, PIN `1234`, ca và 2 đơn nghỉ mẫu cho 5 nhân viên demo.
 
 | Nhân viên | Thẻ Wokwi | Ca | Vai trò |
 |---|---|---|---|

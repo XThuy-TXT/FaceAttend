@@ -1,5 +1,7 @@
 """Tạo dữ liệu mẫu để demo: nhân viên (hồ sơ mở rộng, lương, thẻ RFID, PIN), phòng ban, ca,
-tài khoản, đơn nghỉ phép và lịch sử chấm công 10 ngày. Chạy lại nhiều lần vẫn an toàn.
+tài khoản, đơn nghỉ phép và lịch sử chấm công 10 ngày.
+Chỉ tạo một lần, khi hệ thống chưa có nhân viên nào. run_server.bat gọi tệp này mỗi lần bật server,
+nên đã có dữ liệu thật thì không được thêm hay ghi đè gì.
 Khuôn mặt KHÔNG tạo sẵn: hãy đăng ký khuôn mặt thật qua Desktop/Web."""
 import random
 import sys
@@ -26,46 +28,40 @@ DEMO_PIN = "1234"
 
 def main(days: int = 10):
     db = Database(settings.db_path)
+    if db.get_meta("demo_seeded") or db.list_employees():
+        db.set_meta("demo_seeded", "1")
+        print("Đã có dữ liệu, không tạo dữ liệu mẫu.")
+        return
     hr = HRService(db, (settings.shift_start, settings.shift_end, settings.grace_minutes))
     hr.ensure_default_shifts()
     shifts = {s["name"]: s["id"] for s in hr.list_shifts()}
     auth = AuthService(db, load_secret_key(settings.db_path))
     auth.ensure_admin()
-    ids, new_accounts = {}, set()
+    ids = {}
     for code, name, dep, pos, sal, allw, uid, ctype, shift in EMPLOYEES:
-        e = db.get_employee_by_code(code) or db.create_employee(
+        e = db.create_employee(
             {"code": code, "name": name, "department": dep, "position": pos,
-             "email": code.lower() + "@congty.vn", "phone": "09" + code[-3:] + "12345"})
-        if not e.get("base_salary"):  # nâng cấp dữ liệu cũ (v1) lên hồ sơ mở rộng
-            e = db.update_employee(e["id"], {"base_salary": sal, "allowance": allw, "rfid_uid": uid or None,
-                                             "contract_type": ctype, "shift_id": shifts.get(shift),
-                                             "hire_date": "2025-0%d-01" % (int(code[-1]) + 1)})
-            db.q("UPDATE employees SET pin_hash=? WHERE id=?", (hash_secret(DEMO_PIN, rounds=20_000), e["id"]))
-        if not db.row("SELECT id FROM users WHERE employee_id=?", (e["id"],)):
-            new_accounts.add(code)
+             "email": code.lower() + "@congty.vn", "phone": "09" + code[-3:] + "12345",
+             "base_salary": sal, "allowance": allw, "rfid_uid": uid, "contract_type": ctype,
+             "shift_id": shifts.get(shift), "hire_date": "2025-0%d-01" % (int(code[-1]) + 1)})
+        db.q("UPDATE employees SET pin_hash=? WHERE id=?", (hash_secret(DEMO_PIN, rounds=20_000), e["id"]))
         auth.ensure_employee_account(e)
         ids[code] = e["id"]
     hr.sync_departments()
-    # Chỉ gán lúc mới tạo: tệp này chạy lại mỗi lần bật server, không được ghi đè vai trò quản trị viên đã đổi.
     for code, dep in (("NV001", "Kỹ thuật"), ("NV002", "Nhân sự")):
-        if code in new_accounts:
-            hr.upsert_department(dep, ids[code])
-            auth.set_role(ids[code], "MANAGER")
+        hr.upsert_department(dep, ids[code])
+        auth.set_role(ids[code], "MANAGER")
 
     acc = AccessService(db, hr, None, IoTPublisher())
     acc.ensure_default_zones()
 
-    if not hr.list_leaves():
-        d = date.today()
-        nxt = d + timedelta(days=(7 - d.weekday()))  # thứ Hai tuần sau
-        lv = hr.create_leave(ids["NV003"], "ANNUAL", nxt.isoformat(), (nxt + timedelta(days=1)).isoformat(), "Về quê")
-        hr.create_leave(ids["NV004"], "SICK", (nxt + timedelta(days=2)).isoformat(),
-                        (nxt + timedelta(days=2)).isoformat(), "Khám bệnh")
-        hr.decide_leave(lv["id"], True, approver_id=1, note="Đồng ý")
+    d = date.today()
+    nxt = d + timedelta(days=(7 - d.weekday()))  # thứ Hai tuần sau
+    lv = hr.create_leave(ids["NV003"], "ANNUAL", nxt.isoformat(), (nxt + timedelta(days=1)).isoformat(), "Về quê")
+    hr.create_leave(ids["NV004"], "SICK", (nxt + timedelta(days=2)).isoformat(),
+                    (nxt + timedelta(days=2)).isoformat(), "Khám bệnh")
+    hr.decide_leave(lv["id"], True, approver_id=1, note="Đồng ý")
 
-    if db.list_attendance(limit=1):
-        print("Đã có dữ liệu chấm công, bỏ qua phần lịch sử.")
-        return
     att = AttendanceService(db, settings.shift_start, settings.shift_end, settings.grace_minutes, 0,
                             shift_resolver=hr.shift_for, leave_resolver=hr.leave_on)
     rnd = random.Random(2026)
@@ -80,8 +76,9 @@ def main(days: int = 10):
             sh = hr.shift_for(emp, day.date().isoformat())
             t_in = day + timedelta(minutes=sh["start"] + rnd.randint(-20, 15))
             t_out = day + timedelta(minutes=sh["end"] + rnd.randint(-15, 40))
-            att.record(emp, t_in, device_id="esp32cam-01", score=round(rnd.uniform(0.5, 0.8), 3))
-            att.record(emp, t_out, device_id="esp32cam-01", score=round(rnd.uniform(0.5, 0.8), 3))
+            att.record(emp, t_in, kind="IN", device_id="esp32cam-01", score=round(rnd.uniform(0.5, 0.8), 3))
+            att.record(emp, t_out, kind="OUT", device_id="esp32cam-01", score=round(rnd.uniform(0.5, 0.8), 3))
+    db.set_meta("demo_seeded", "1")
     print(f"Đã tạo {len(ids)} nhân viên, tài khoản (mật khẩu 123456, PIN {DEMO_PIN}) và dữ liệu {days} ngày "
           f"-> {settings.db_path}")
 

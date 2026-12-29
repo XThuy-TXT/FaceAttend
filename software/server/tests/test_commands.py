@@ -137,3 +137,12 @@ def test_device_status(client, clock):
     d = device(client)
     assert d["online"] is False and d["door"] is None and d["last_seen"]
     assert client.post("/api/devices/la-hoac/status", headers=KEY, json={}).status_code == 404
+
+
+def test_unregistered_station_is_denied_and_not_listed(client):
+    key = {"X-Api-Key": "esp32-demo-key"}
+    scan = lambda st: client.post("/api/access/scan", json={"device_id": st, "uid": "01:02:03:04"}, headers=key).json()  # noqa: E731
+    assert scan("tram-la")["decision"] == "DENIED"
+    assert scan("station-01")["decision"] == "DENIED"  # trạm đúng, thẻ lạ: vẫn là thiết bị của hệ thống
+    ids = {d["id"]: d for d in client.get("/api/devices").json()}
+    assert "tram-la" not in ids and ids["station-01"]["online"]

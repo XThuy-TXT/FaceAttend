@@ -206,8 +206,11 @@ class Bridge:
         """Chỉ giữ thông tin tối thiểu khi gửi lên broker công cộng."""
         if status != 200:
             return {"led": "red", "status": f"HTTP_{status}", "code": "", "unlock_ms": 0}
-        return {"led": body.get("led", "red"), "status": body.get("status", ""), "code": body.get("code", ""),
-                "unlock_ms": int(body.get("unlock_ms", 0) or 0)}
+        out = {"led": body.get("led", "red"), "status": body.get("status", ""), "code": body.get("code", ""),
+               "unlock_ms": int(body.get("unlock_ms", 0) or 0)}
+        if out["unlock_ms"] and "stations" in body:
+            out["stations"] = list(body["stations"])  # chỉ các trạm này được mở cửa
+        return out
 
     def handle_frame(self, payload: bytes) -> dict:
         code, meta = attcodec.unpack_header(payload[:attcodec.HEADER_SIZE])
@@ -240,6 +243,16 @@ class Bridge:
         st, body = self.post(jpeg, header.hex(), kind) if kind else self.post(jpeg, header.hex())
         self.handled += 1
         return self.public_result(st, body)
+
+
+def display_message(e: dict) -> dict:
+    """Nội dung gửi lên kênh /display chung của mọi trạm."""
+    msg = {"decision": e.get("decision", "INFO"), "source": e.get("source", "FACE"),
+           "lines": list(e.get("lines") or [])[:4], "unlock_ms": int(e.get("unlock_ms", 0) or 0),
+           "code": e.get("code", ""), "shift": e.get("shift", ""), "status": e.get("status", "")}
+    if "stations" in e:
+        msg["stations"] = list(e["stations"])  # chỉ các trạm này được mở cửa
+    return msg
 
 
 def make_webcam(index: int):
@@ -333,15 +346,7 @@ def main():
                             last_seq = seq
                         if e.get("origin") == "station_bridge":
                             continue
-                        msg = {
-                            "decision": e.get("decision", "INFO"),
-                            "source": e.get("source", "FACE"),
-                            "lines": list(e.get("lines") or [])[:4],
-                            "unlock_ms": int(e.get("unlock_ms", 0) or 0),
-                            "code": e.get("code", ""),
-                            "shift": e.get("shift", ""),
-                            "status": e.get("status", ""),
-                        }
+                        msg = display_message(e)
                         c.publish(f"{base}/display", json.dumps(msg), qos=1)
                         print(f"[display -> Wokwi] {msg['source']} {msg['decision']} | {msg['lines']}")
             time.sleep(0.4)

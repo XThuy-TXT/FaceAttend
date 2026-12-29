@@ -209,7 +209,7 @@ loaders.employees = async () => {
     <td class="mono">${U.escapeHtml(e.code)}</td><td>${U.escapeHtml(e.name)}${missingText(e)}</td><td>${U.escapeHtml(e.department)}</td>
     <td>${U.escapeHtml(e.position)}</td><td>${e.role === "MANAGER" ? '<span class="badge info">Trưởng phòng</span>' : U.roleLabel(e.role)}</td><td>${U.contractLabel(e.contract_type)}</td><td>${U.escapeHtml(shiftNames(e))}</td>
     <td class="mono">${U.escapeHtml(e.rfid_uid || "–")}</td><td class="num">${e.faces ? e.faces : '<span class="badge warn">0</span>'}</td>
-    <td>${e.active ? '<span class="badge ok">Đang làm</span>' : '<span class="badge muted">Nghỉ</span>'}</td>
+    <td>${U.isWorking(e) ? '<span class="badge ok">Đang làm</span>' : '<span class="badge muted">Đã nghỉ</span>'}</td>
     <td style="text-align:right;white-space:nowrap"><button class="btn sm" data-face="${e.id}">Khuôn mặt</button>
       <button class="btn sm" data-edit="${e.id}">Sửa</button> <button class="btn sm danger" data-del="${e.id}">Xoá</button></td></tr>`).join("")
     || `<tr><td colspan="11" class="sub">Chưa có nhân viên</td></tr>`;
@@ -477,7 +477,7 @@ loaders.attendance = async () => {
   });
   $("#btn-export").onclick = (ev) => {
     ev.preventDefault();
-    download(`/attendance/export.csv?day_from=${$("#att-from").value}&day_to=${$("#att-to").value}`, "chamcong.csv");
+    download("/attendance/export.csv?view=table&" + p.toString(), "chamcong.csv");
   };
   const rows = await api("/attendance/overview?" + p.toString());
   attRows = rows;
@@ -495,7 +495,7 @@ loaders.attendance = async () => {
       : "";
     const statusHtml = isLeave
       ? leaveTag
-      : `${g.status === "EARLY_LEAVE" && g.minutes_early ? "" : badge(g.status)}${g.minutes_late ? ` <span class="sub" style="margin:0">${g.minutes_late} phút</span>` : ""}${g.minutes_early ? ` ${badge("EARLY_LEAVE")} <span class="sub" style="margin:0">${g.minutes_early} phút</span>` : ""}${isAbsent && g.reason ? ` <span class="sub" style="margin:0">${U.escapeHtml(g.reason)}</span>` : ""}${leaveTag ? " " + leaveTag : ""}`;
+      : `${g.status === "EARLY_LEAVE" && g.minutes_early ? "" : badge(g.status)}${g.minutes_late ? ` <span class="sub" style="margin:0">${g.minutes_late} phút</span>` : ""}${g.minutes_early ? ` ${badge("EARLY_LEAVE")} <span class="sub" style="margin:0">${g.minutes_early} phút</span>` : ""}${g.missing_out ? ' <span class="badge warn">Thiếu giờ ra</span>' : ""}${isAbsent && g.reason ? ` <span class="sub" style="margin:0">${U.escapeHtml(g.reason)}</span>` : ""}${leaveTag ? " " + leaveTag : ""}`;
     const edited = (kind) => {
       const x = (g.edits || []).find((e) => e.kind === kind);
       if (!x) return "";
@@ -1040,7 +1040,7 @@ function renderPayroll() {
   $("#pay-kpi-missing").textContent = t.missing + " người";
   $("#pay-body").innerHTML = rows.map((r) => `<tr>
     <td class="mono">${U.escapeHtml(r.code)}</td><td>${U.escapeHtml(r.name)}</td><td>${U.escapeHtml(r.department || "–")}</td>
-    <td class="num">${r.standard_days}</td><td class="num">${r.days_present}</td><td class="num">${r.paid_leave}</td>
+    <td class="num">${r.standard_days}</td><td class="num">${r.days_present}${r.missing_out ? `<br><span class="badge warn" style="white-space:nowrap" title="Ca có giờ vào nhưng thiếu giờ kết thúc, vẫn tính công. Xem và sửa ở Bảng chấm công">${r.missing_out} ca thiếu giờ ra</span>` : ""}</td><td class="num">${r.paid_leave}</td>
     <td class="num">${r.unpaid_leave}</td><td class="num">${r.absent}</td><td class="num">${r.late_minutes}</td>
     <td class="num">${r.base_salary > 0 ? U.formatMoney(r.base_salary) : '<span class="badge warn">Chưa nhập</span>'}</td>
     <td class="num">${U.formatMoney(r.allowance)}</td><td class="num">${U.formatMoney(-r.late_penalty)}</td>
@@ -1198,8 +1198,10 @@ $("#admin-body").addEventListener("click", async (ev) => {
 });
 
 /* ---------- khởi động ---------- */
-api("/health").then((h) => {
+/* Hỏi lại định kỳ: mở trang hoặc Desktop trước khi bật server thì dòng này tự đúng lại khi server chạy. */
+const refreshHealth = () => api("/health").then((h) => {
   $("#sysinfo").innerHTML = `Server v${h.version}<br>att_codec: ${h.attcodec}<br>Mẫu mặt: ${h.faces_loaded}<br>Liveness: ${h.liveness || "off"}<br>IoT: ${h.iot}`;
   updateLivenessBadge();
 }).catch(() => ($("#sysinfo").textContent = "Mất kết nối server"));
+refreshHealth(); setInterval(refreshHealth, 15000);
 if (TOKEN) afterLogin().catch(() => showLogin()); else showLogin();

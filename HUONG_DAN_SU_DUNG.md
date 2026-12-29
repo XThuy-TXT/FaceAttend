@@ -94,7 +94,7 @@ Mạch Wokwi của hệ thống sử dụng **2 màn hình LCD 20×4 I2C siêu n
 cd /home/phamquocviet/Downloads/FaceAttend
 .venv/bin/python -m uvicorn asgi:app --app-dir software/server --host 0.0.0.0 --port 8000
 ```
-*(Tùy chọn tạo/nạp lại dữ liệu mẫu trước khi mở server: `.venv/bin/python software/server/seed_demo.py`)*
+*(Tùy chọn tạo dữ liệu mẫu, chỉ có tác dụng khi hệ thống chưa có nhân viên nào, trước khi mở server: `.venv/bin/python software/server/seed_demo.py`)*
 
 **Terminal 2 — Cầu nối MQTT hai chiều với Wokwi:**
 ```bash
@@ -134,7 +134,9 @@ npm ci && npm start
    - Chấm trước/đúng giờ + thời gian ân hạn (`grace`) → **`Đúng giờ` (`ON_TIME`)**.
    - Sau thời gian ân hạn → **`Đi muộn` (`LATE`)** kèm số phút muộn.
    - Chấm ngoài khung giờ ca → **Từ chối (`outside_shift_window`)** và báo ngay lên màn hình Wokwi.
-   - Kết thúc ca không chấm và không có phép duyệt → Hệ thống tự động ghi **`Vắng không phép` (`ABSENT`)** vào Bảng chấm công.
+   - Kết thúc ca không chấm và không có phép duyệt → Hệ thống tự động ghi **`Vắng không phép` (`ABSENT`)** vào Bảng chấm công. Vắng chỉ tính từ ngày vào làm, vào ngày phải đi làm và khi ca đã bắt đầu (Tổng quan) hoặc đã hết (Bảng chấm công, Bảng lương).
+   - **Quên chấm vào ca:** ở chế độ **Tự động**, đã quá nửa ca mà chưa vào ca thì hệ thống không tự ghi "muộn mấy trăm phút", chỉ nhắc báo quản trị viên ghi bù. Người vừa mới đến thật thì chọn rõ **Vào ca**.
+   - **Đổi ca:** ca mới chỉ tính từ ngày gán, các ngày cũ giữ ca cũ. Đổi ca khi đang làm thì vẫn kết thúc được ca đang làm. Ca đã xoá vẫn hiện ở ngày cũ với chữ "(đã xoá)".
    - **Chọn loại chấm công:** Web Kiosk, Desktop và trạm Wokwi (phím `B`) có 3 lựa chọn **Tự động**, **Vào ca**, **Kết thúc ca**. Tự động nhận biết theo ca như các quy tắc dưới đây. Khi chọn rõ, lượt sai tình trạng bị từ chối chứ không ghi thành loại kia: chọn *Vào ca* khi đã vào ca (`already_checked_in`), chọn *Kết thúc ca* khi chưa vào ca (`not_checked_in`).
    - **Quản trị viên chỉnh giờ:** giờ bắt đầu/kết thúc của ca sửa ở mục **Ca làm việc**; giờ đã chấm của nhân viên sửa bằng nút **Sửa giờ** ở **Bảng chấm công** (hệ thống tính lại trạng thái muộn, giữ giờ gốc và tên người sửa).
 3. **Chống chấm nhầm & Chấm ra (`OUT`)**:
@@ -142,6 +144,8 @@ npm ci && npm start
    - **20 phút đầu tiên** sau khi chấm `IN`: ở chế độ **Tự động**, mọi lượt quét lại bị bỏ qua (`in_cooldown_20m`), không ghi nhầm thành ra ca. Chọn rõ **Kết thúc ca** thì vẫn ghi được ngay, với trạng thái `Về sớm` nếu chưa hết ca.
    - Từ phút 21 đến trước khi kết thúc ca: báo đang trong ca (`too_early_out`) nếu để **Tự động**. Muốn **về sớm** thì chọn **Kết thúc ca**: hệ thống ghi lượt ra với trạng thái `Về sớm` (`EARLY_LEAVE`) và số phút về sớm vào Bảng chấm công. Ghi xong, lựa chọn tự trở về Tự động.
    - Sau khi hết giờ ca (trong vòng **180 phút**): cho phép chấm **`OUT`** (`Kết thúc ca`), và **chỉ nhận đúng 1 lần `OUT`** cho mỗi ca (`already_checked_out` nếu quét tiếp).
+   - **Đang trong ca**, quét mặt cũng mở cửa chính như quẹt thẻ (cách nhau ít nhất 60 giây), không ghi thêm công.
+   - Mỗi ca có lượt vào là một ngày công. Ca thiếu lượt kết thúc vẫn tính công nhưng được đánh dấu **Thiếu giờ ra** ở Bảng chấm công và Bảng lương để quản trị viên xem lại.
 
 ---
 
@@ -185,7 +189,7 @@ npm ci && npm start
    - Chỉ cho giảng viên thấy cột **Ca làm** và các dòng tự động gắn badge đỏ **`Vắng không phép` (`ABSENT`)** ở những ca đã qua mà nhân viên không chấm công.
    - Lọc nhanh theo trạng thái **Vắng không phép**, tìm theo tên/mã hoặc phòng ban.
 2. Bấm **`+ Ghi nhận nghỉ có phép`**: Chọn nhân viên vừa vắng + ngày tương ứng + lý do → bấm **Lưu** → dòng `ABSENT` chuyển sang **`Nghỉ có phép`** (`LEAVE`) màu xanh dương và số ngày nghỉ phép năm được đồng bộ trong **Thống kê công tháng**.
-3. Bấm **Xuất CSV** để tải bảng chấm công về máy.
+3. Bấm **Xuất CSV** để tải đúng các dòng đang lọc về máy.
 
 ### Luồng vai trò: nhân viên xin nghỉ, trưởng phòng duyệt
 1. Mở App (hoặc `http://127.0.0.1:8000/m/`), đăng nhập `NV003` / `123456` → **Xin nghỉ** → gửi đơn.
