@@ -5,6 +5,7 @@ firmware dùng chung một logic.
 """
 from __future__ import annotations
 
+import threading
 from datetime import date, datetime, timedelta
 
 from . import attcodec
@@ -28,6 +29,8 @@ def parse_kind(value: str | None) -> str | None:
 
 
 class AttendanceService:
+    PICK_KIND = "Ca này chưa có giờ vào mà đã quá nửa ca, hãy chọn rõ Vào ca hoặc Kết thúc ca"
+
     def __init__(
         self,
         db: Database,
@@ -39,6 +42,7 @@ class AttendanceService:
         leave_resolver=None,
         shifts_resolver=None,
         expected_resolver=None,
+        workday_resolver=None,
     ):
         self.db = db
         self.shift_start, self.shift_end = shift_start, shift_end
@@ -47,6 +51,10 @@ class AttendanceService:
         self.leave_resolver = leave_resolver
         self.shifts_resolver = shifts_resolver
         self.expected_resolver = expected_resolver  # (nhân viên, ngày) -> các ca phải đi làm
+        self.workday_resolver = workday_resolver  # (mã nhân viên, ngày) -> có phải ngày làm việc
+        # Một khoá riêng bọc cả bước kiểm tra lẫn bước ghi, để hai lượt quét cùng lúc không tạo bản ghi trùng.
+        # Khoá này không lồng vào khoá của db (db tự mở/đóng từng truy vấn), nên không thể kẹt chết.
+        self._write_lock = threading.Lock()
 
     def _default_shift_dict(self) -> dict:
         s, e, g = self.shift_start, self.shift_end, self.grace
@@ -159,6 +167,10 @@ class AttendanceService:
 
         Khi đã chọn, lượt không khớp tình trạng của ca bị từ chối, không bao giờ ghi thành loại kia.
         """
+        with self._write_lock:
+            return self._record(emp_id, now, device_id, score, manual, kind)
+
+    def _record(self, emp_id, now, device_id, score, manual, kind) -> dict:
         now = (now or datetime.now()).replace(microsecond=0)
         if manual and now > datetime.now():
             raise ValueError("Không thể ghi giờ ở tương lai")
@@ -170,8 +182,12 @@ class AttendanceService:
             return self._record_manual_kind(emp_id, now, sessions, kind, device_id, score)
         open_session = None  # ca đang mở (đã vào, chưa kết thúc) khi người dùng chọn "Vào ca"
 
-        # Ưu tiên 1: Ca đã có IN nhưng chưa có OUT (đang trong ca hoặc đang trong cửa sổ OUT sau ca)
-        for sess in sessions:
+        # Ưu tiên 1: Ca đã có IN nhưng chưa có OUT (đang trong ca hoặc đang trong cửa sổ OUT sau ca).
+        # Đổi ca giữa chừng thì có thể mở hai ca cùng lúc: ca vào sau cùng là ca đang làm, xét trước.
+        def last_in(s: dict) -> str:
+            return max((r["ts"] for r in self.db.list_attendance_for_shift(emp_id, s["day_str"], s["shift"].get("id"))
+                        if r["kind"] == "IN"), default="")
+        for sess in sorted(sessions, key=last_in, reverse=True):
             sh = sess["shift"]
             recs = self.db.list_attendance_for_shift(emp_id, sess["day_str"], sh.get("id"))
             ins = [r for r in recs if r["kind"] == "IN"]
@@ -248,7 +264,9 @@ class AttendanceService:
                 rel_min = int((now - sess["start_dt"]).total_seconds() // 60)
                 # Tự động mà đã quá nửa ca: gần như chắc là quên chấm vào và đang định về, ghi "muộn 500 phút" là sai.
                 # Ai vào trễ thật thì chọn "Vào ca"; quên chấm thì quản trị viên ghi bù.
-                if not manual and kind is None and rel_min > dur_min // 2:
+                if manual and kind is None and rel_min > dur_min // 2:
+                    raise ValueError(self.PICK_KIND)
+                if kind is None and rel_min > dur_min // 2:
                     return self._rejected("not_checked_in", sh, ts=now.isoformat(), day=sess["day_str"], missed_in=True)
                 st, off = attcodec.classify(rel_min, True, 0, dur_min, sh["grace"])
                 rec = self.db.add_attendance({
@@ -305,6 +323,8 @@ class AttendanceService:
             start_dt, end_dt = shift_bounds(now.date(), sh["start"], sh["end"])
             recs = self.db.list_attendance_for_shift(emp_id, day_str, sh.get("id"))
             kind = "IN" if not any(r["kind"] == "IN" for r in recs) else "OUT"
+            if kind == "IN" and now > start_dt + (end_dt - start_dt) / 2:
+                raise ValueError(self.PICK_KIND)
             same = [r for r in recs if r["kind"] == kind]
             if same:
                 return self._rejected("already_checked_out", sh, duplicate=True, id=same[-1]["id"],
@@ -451,11 +471,13 @@ class AttendanceService:
             return department is None or r["department"] == department
         emps = [e for e in self.db.list_employees() if is_working(e) and in_scope(e)]
         recs = [r for r in self.db.list_attendance(day, day, limit=100000) if in_scope(r)]
-        ins = {r["employee_id"]: r for r in recs if r["kind"] == "IN"}
-        late = sum(1 for r in ins.values() if r["status"] == "LATE")
+        working = {e["id"] for e in emps}
+        ins = {r["employee_id"]: r for r in recs if r["kind"] == "IN" and r["employee_id"] in working}
+        late = len({r["employee_id"] for r in recs if r["kind"] == "IN" and r["status"] == "LATE"} & working)
         on_leave = 0
         if self.leave_resolver:
-            on_leave = sum(1 for e in emps if e["id"] not in ins and self.leave_resolver(e["id"], day))
+            on_leave = sum(1 for e in emps if e["id"] not in ins and self.leave_resolver(e["id"], day)
+                           and (not self.workday_resolver or self.workday_resolver(e["id"], date.fromisoformat(day))))
         absent = max(len(emps) - len(ins) - on_leave, 0)
         if self.expected_resolver:  # chỉ tính người có ca đã bắt đầu; cuối tuần và chưa tới giờ thì chưa vắng
             now, d = datetime.now(), date.fromisoformat(day)
@@ -472,7 +494,7 @@ class AttendanceService:
         for e in self.db.list_employees():
             out[e["id"]] = {"employee_id": e["id"], "code": e["code"], "name": e["name"],
                             "department": e["department"], "days_present": 0, "late_count": 0,
-                            "late_minutes": 0, "early_leave_count": 0, "days": set()}
+                            "late_minutes": 0, "early_leave_count": 0, "shifts_attended": 0, "days": set()}
         days = {}
         for r in recs:
             o = out.get(r["employee_id"])
@@ -480,6 +502,7 @@ class AttendanceService:
                 continue
             if r["kind"] == "IN":
                 days.setdefault(r["employee_id"], set()).add(r["day"])
+                o["shifts_attended"] += 1
                 if r["status"] == "LATE":
                     o["late_count"] += 1
                     o["late_minutes"] += r["minutes_off"]

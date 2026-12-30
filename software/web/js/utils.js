@@ -51,6 +51,7 @@
     if (e.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e.email)) errors.email = "Email không hợp lệ";
     if (e.phone && !/^[0-9+ ]{8,15}$/.test(e.phone)) errors.phone = "Số điện thoại không hợp lệ";
     if (e.base_salary !== undefined && e.base_salary !== "" && !(+e.base_salary >= 0)) errors.base_salary = "Lương không hợp lệ";
+    if (e.annual_leave_days !== undefined && e.annual_leave_days !== "" && !(+e.annual_leave_days >= 0)) errors.annual_leave_days = "Số ngày phép không được âm";
     if (e.rfid_uid && !normalizeUid(e.rfid_uid)) errors.rfid_uid = "UID dạng 01:02:03:04";
     return errors;
   }
@@ -186,7 +187,7 @@
   function cameraError(e) {
     const name = (e && e.name) || "";
     if (name === "NotAllowedError") return "Chưa được phép dùng camera. Hãy bật quyền camera trong cài đặt của hệ điều hành hoặc trình duyệt.";
-    if (name === "NotFoundError") return "Không tìm thấy camera nào. Hãy cắm webcam; nếu chạy trong máy ảo thì gắn camera vào máy ảo trước.";
+    if (name === "NotFoundError") return "Không tìm thấy camera nào. Hãy cắm webcam rồi thử lại.";
     if (name === "NotReadableError" || name === "AbortError") return "Camera đang bị ứng dụng khác chiếm. Hãy đóng ứng dụng đó rồi thử lại.";
     return "Không mở được camera: " + ((e && e.message) || "không rõ lý do");
   }

@@ -216,7 +216,7 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
     hr = HRService(db, (cfg.shift_start, cfg.shift_end, cfg.grace_minutes))
     att = AttendanceService(db, cfg.shift_start, cfg.shift_end, cfg.grace_minutes, cfg.cooldown_seconds,
                             shift_resolver=hr.shift_for, leave_resolver=hr.leave_on, shifts_resolver=hr.shifts_for,
-                            expected_resolver=hr.expected_shifts)
+                            expected_resolver=hr.expected_shifts, workday_resolver=hr.is_workday)
     iot = iot or IoTPublisher(cfg.mqtt_host, cfg.mqtt_port, cfg.mqtt_token, cfg.mqtt_topic)
     auth = AuthService(db, load_secret_key(cfg.db_path))
     access = AccessService(db, hr, att, iot)
@@ -407,6 +407,8 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
         for k in ("base_salary", "allowance"):
             if data.get(k) is not None and data[k] < 0:
                 raise HTTPException(422, "Lương và phụ cấp không được âm")
+        if data.get("annual_leave_days") is not None and data["annual_leave_days"] < 0:
+            raise HTTPException(422, "Số ngày phép năm không được âm")
         if data.get("salary_from") and not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", data["salary_from"]):
             raise HTTPException(422, "Tháng áp dụng lương phải có dạng YYYY-MM")
         uid = data.get("rfid_uid")
@@ -429,7 +431,8 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
 
     @app.post("/api/employees", status_code=201)
     def create_employee(body: EmployeeIn, user: dict = Depends(admin)):
-        if not body.code.strip() or not body.name.strip():
+        body.code, body.name, body.department = body.code.strip(), body.name.strip(), body.department.strip()
+        if not body.code or not body.name:
             raise HTTPException(422, "Mã và tên nhân viên không được trống")
         if db.get_employee_by_code(body.code):
             raise HTTPException(409, "Mã nhân viên đã tồn tại")
@@ -454,9 +457,9 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
         return e
 
     @app.get("/api/employees/{emp_id}")
-    def get_employee(emp_id: int, user: dict = Depends(staff)):
+    def get_employee(emp_id: int, year: Optional[int] = None, user: dict = Depends(staff)):
         e = load_employee(emp_id, user)
-        e["leave_balance"] = hr.balance(emp_id)
+        e["leave_balance"] = hr.balance(emp_id, year)
         e["account"] = db.row("SELECT username, role, must_change FROM users WHERE employee_id=?", (emp_id,))
         return e
 
@@ -473,6 +476,9 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
                 raise HTTPException(409, "Mã nhân viên đã tồn tại")
             if data["code"] != old["code"] and auth.username_taken(data["code"], emp_id):
                 raise HTTPException(409, "Mã này trùng tên đăng nhập của một tài khoản khác")
+        for k in ("name", "department"):
+            if data.get(k) is not None:
+                data[k] = data[k].strip()
         data["_id"] = emp_id
         validate_emp(data)
         if "shift_ids" in data and data["shift_ids"] is not None:
@@ -1076,16 +1082,20 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
             rows_out.append(g)
 
         # Gộp thêm các ngày nghỉ có phép đã duyệt
+        left_on = {e["id"]: hr.employment(e)[1] for e in db.list_employees()}
         for lv in hr.list_leaves(status="APPROVED", employee_id=employee_id):
             a = max(d1, date.fromisoformat(lv["day_from"]))
             b = min(d2, date.fromisoformat(lv["day_to"]))
             for cur in hr.work_days(lv["employee_id"], a, b):
                 day_s = cur.isoformat()
+                if left_on[lv["employee_id"]] and day_s >= left_on[lv["employee_id"]]:
+                    break
                 day_groups = by_day_emp.get((day_s, lv["employee_id"]), [])
                 if day_groups:
                     for dg in day_groups:
                         dg["leave_id"] = lv["id"]
                         dg["leave_type"] = lv["type"]
+                        dg["leave_from"], dg["leave_to"] = lv["day_from"], lv["day_to"]
                         dg["reason"] = lv.get("reason", "")
                 else:
                     rows_out.append({
@@ -1095,6 +1105,7 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
                         "in": None, "out": None, "hours": 0.0, "status": "LEAVE",
                         "minutes_late": 0, "record_ids": [], "leave_id": lv["id"],
                         "leave_type": lv["type"], "reason": lv.get("reason", ""),
+                        "leave_from": lv["day_from"], "leave_to": lv["day_to"],
                     })
 
         # Tự động ghi nhận Vắng không phép (ABSENT) cho các ca đã kết thúc nhưng không chấm công & không nghỉ phép
