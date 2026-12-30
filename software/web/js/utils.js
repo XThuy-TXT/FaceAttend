@@ -51,6 +51,7 @@
     if (e.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e.email)) errors.email = "Email không hợp lệ";
     if (e.phone && !/^[0-9+ ]{8,15}$/.test(e.phone)) errors.phone = "Số điện thoại không hợp lệ";
     if (e.base_salary !== undefined && e.base_salary !== "" && !(+e.base_salary >= 0)) errors.base_salary = "Lương không hợp lệ";
+    if (e.annual_leave_days !== undefined && e.annual_leave_days !== "" && !(+e.annual_leave_days >= 0)) errors.annual_leave_days = "Số ngày phép không được âm";
     if (e.rfid_uid && !normalizeUid(e.rfid_uid)) errors.rfid_uid = "UID dạng 01:02:03:04";
     return errors;
   }

@@ -287,7 +287,7 @@ tfoot td { border-top: 1px solid var(--line-strong); border-bottom: none; font-w
 .badge.muted { background: var(--panel-2); color: var(--muted); border: 1px solid var(--line); }
 
 .bar-track { width: 84px; height: 7px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 99px; display: inline-block; overflow: hidden; vertical-align: middle; margin-right: 6px; }
-.bar-fill { height: 100%; background: var(--ok); border-radius: 99px; }
+.bar-fill { display: block; height: 100%; background: var(--ok); border-radius: 99px; }
 .bar-fill.warn { background: var(--warn); }
 .bar-fill.err { background: var(--err); }
 

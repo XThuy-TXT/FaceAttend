@@ -81,7 +81,10 @@ async function api(path, opts = {}) {
   if (r.status === 401 && !path.startsWith("/auth/")) { showLogin(); throw new Error("Phiên đăng nhập hết hạn"); }
   const isJson = (r.headers.get("content-type") || "").includes("json");
   const body = isJson ? await r.json() : await r.text();
-  if (!r.ok) throw new Error((body && body.detail) || r.statusText);
+  if (!r.ok) {
+    const d = body && body.detail;
+    throw new Error(Array.isArray(d) ? "Dữ liệu nhập không hợp lệ: " + d.map((x) => (x.loc || []).slice(-1)[0]).join(", ") : d || r.statusText);
+  }
   return body;
 }
 function toast(msg, ms = 2600) {
@@ -180,7 +183,7 @@ loaders.dashboard = async () => {
     $("#st-total").textContent = s.total_employees; $("#st-present").textContent = s.present;
     $("#st-late").textContent = s.late; $("#st-absent").textContent = s.absent; $("#st-leave").textContent = s.on_leave || 0;
     const recs = await api("/attendance?limit=12");
-    $("#recent-body").innerHTML = recs.map((r) => `<tr><td>${U.formatDateVi(r.day)} ${U.formatTime(r.ts)}</td>
+    $("#recent-body").innerHTML = recs.map((r) => `<tr><td>${U.formatDateVi(r.ts)} ${U.formatTime(r.ts)}</td>
       <td>${U.escapeHtml(r.name)} <span class="pill">${U.escapeHtml(r.code)}</span></td><td><span class="kind-tag ${r.kind === "IN" ? "in" : "out"}">${U.kindLabel(r.kind)}</span></td>
       <td>${badge(r.status)}</td><td class="mono">${U.escapeHtml(r.device_id)}</td><td class="num">${(+r.score).toFixed(2)}</td></tr>`).join("")
       || `<tr><td colspan="6" class="sub">Chưa có dữ liệu</td></tr>`;
@@ -464,8 +467,9 @@ document.querySelectorAll("[data-range]").forEach((b) => b.addEventListener("cli
   loaders.attendance();
 }));
 
-let attRows = [];
+let attRows = [], attSeq = 0;
 loaders.attendance = async () => {
+  const seq = ++attSeq;
   if (!$("#att-from").value) setAttRange("week");
   await fillDeptOptions("#att-dept");
   const p = new URLSearchParams({
@@ -480,6 +484,7 @@ loaders.attendance = async () => {
     download("/attendance/export.csv?view=table&" + p.toString(), "chamcong.csv");
   };
   const rows = await api("/attendance/overview?" + p.toString());
+  if (seq !== attSeq) return; // người dùng đã lọc tiếp trong lúc chờ
   attRows = rows;
   const cLeave = rows.filter((r) => r.status === "LEAVE").length;
   const cLate = rows.filter((r) => r.status === "LATE").length;
@@ -495,7 +500,7 @@ loaders.attendance = async () => {
       : "";
     const statusHtml = isLeave
       ? leaveTag
-      : `${g.status === "EARLY_LEAVE" && g.minutes_early ? "" : badge(g.status)}${g.minutes_late ? ` <span class="sub" style="margin:0">${g.minutes_late} phút</span>` : ""}${g.minutes_early ? ` ${badge("EARLY_LEAVE")} <span class="sub" style="margin:0">${g.minutes_early} phút</span>` : ""}${g.missing_out ? ' <span class="badge warn">Thiếu giờ ra</span>' : ""}${g.half_day ? ' <span class="badge warn" title="Làm chưa được nửa ca">Nửa công</span>' : ""}${g.unscheduled ? ' <span class="badge warn" title="Đi làm cuối tuần hoặc ngày lễ mà chưa được xếp ca nên chưa tính công. Xếp ca ngày này ở Ca làm việc, Lịch tuần thì được tính">Chưa xếp ca</span>' : ""}${isAbsent && g.reason ? ` <span class="sub" style="margin:0">${U.escapeHtml(g.reason)}</span>` : ""}${leaveTag ? " " + leaveTag : ""}`;
+      : `${g.status === "EARLY_LEAVE" && g.minutes_early ? "" : badge(g.status)}${g.minutes_late ? ` <span class="sub" style="margin:0">${g.minutes_late} phút</span>` : ""}${g.minutes_early ? ` ${badge("EARLY_LEAVE")} <span class="sub" style="margin:0">${g.minutes_early} phút</span>` : ""}${g.missing_out ? ' <span class="badge warn">Thiếu giờ ra</span>' : ""}${g.out && !g.in ? ' <span class="badge err" title="Chưa có giờ vào nên chưa tính công. Bấm Sửa giờ để ghi bù">Thiếu giờ vào</span>' : ""}${g.half_day ? ' <span class="badge warn" title="Làm chưa được nửa ca">Nửa công</span>' : ""}${g.unscheduled ? ' <span class="badge warn" title="Đi làm cuối tuần hoặc ngày lễ mà chưa được xếp ca nên chưa tính công. Xếp ca ngày này ở Ca làm việc, Lịch tuần thì được tính">Chưa xếp ca</span>' : ""}${isAbsent && g.reason ? ` <span class="sub" style="margin:0">${U.escapeHtml(g.reason)}</span>` : ""}${leaveTag ? " " + leaveTag : ""}`;
     const edited = (kind) => {
       const x = (g.edits || []).find((e) => e.kind === kind);
       if (!x) return "";
@@ -530,7 +535,9 @@ $("#att-body").addEventListener("click", async (ev) => {
   const btn = ev.target.closest("button"); if (!btn) return;
   if (btn.dataset.editAtt) return openAttEdit(attRows[+btn.dataset.editAtt]);
   if (btn.dataset.delLeave) {
-    if (!(await askConfirm("Xoá ngày nghỉ có phép", "Huỷ và xoá bản ghi nghỉ có phép này?"))) return;
+    const lv = attRows.find((r) => r.leave_id == btn.dataset.delLeave) || {};
+    const whole = lv.leave_from !== lv.leave_to ? ` Đơn này gồm nhiều ngày (${U.formatDateVi(lv.leave_from)} – ${U.formatDateVi(lv.leave_to)}), tất cả sẽ bị xoá.` : "";
+    if (!(await askConfirm("Xoá ngày nghỉ có phép", "Huỷ và xoá bản ghi nghỉ có phép này?" + whole))) return;
     try { await api("/leaves/" + btn.dataset.delLeave, { method: "DELETE" }); toast("Đã xoá ngày nghỉ phép"); loaders.attendance(); }
     catch (e) { toast("Lỗi: " + e.message); }
   }
@@ -624,7 +631,7 @@ function renderReport() {
   const totDays = rows.reduce((a, r) => a + (r.days_present || 0), 0);
   const totLeave = rows.reduce((a, r) => a + (r.leave_days || 0), 0);
   const totLate = rows.reduce((a, r) => a + (r.late_count || 0), 0);
-  const came = rows.reduce((a, r) => a + (r.days_attended || 0), 0);
+  const came = rows.reduce((a, r) => a + (r.shifts_attended || 0), 0);
   const rate = came ? Math.max(0, Math.round(((came - totLate) / came) * 100)) : 0;
   $("#rep-kpi-days").textContent = totDays;
   $("#rep-kpi-leave").textContent = totLeave;
@@ -632,7 +639,7 @@ function renderReport() {
   $("#rep-kpi-rate").textContent = came ? `${rate}%` : "–";
 
   $("#rep-body").innerHTML = rows.map((r) => {
-    const rRate = r.days_attended ? Math.max(0, Math.round(((r.days_attended - r.late_count) / r.days_attended) * 100)) : 0;
+    const rRate = r.shifts_attended ? Math.max(0, Math.round(((r.shifts_attended - r.late_count) / r.shifts_attended) * 100)) : 0;
     const barCls = rRate >= 85 ? "" : rRate >= 60 ? "warn" : "err";
     return `<tr>
       <td class="mono">${U.escapeHtml(r.code)}</td><td>${U.escapeHtml(r.name)}</td><td>${U.escapeHtml(r.department || "–")}</td>
@@ -649,6 +656,7 @@ loaders.report = async () => {
   renderReport();
 };
 $("#btn-rep").onclick = loaders.report;
+$("#rep-month").onchange = () => loaders.report().catch((e) => toast("Lỗi: " + e.message));
 $("#rep-q").addEventListener("input", renderReport);
 $("#rep-dept").onchange = renderReport;
 
@@ -912,7 +920,7 @@ loaders.shifts = async () => {
       const off = !d.override && (d.holiday || d.weekend);  // ngày nghỉ đã xếp ca thì hiện ca
       const cls = off ? "off" : d.leave ? "leave" : "";
       const txt = off ? U.escapeHtml(d.holiday ? "Lễ: " + d.holiday : "Nghỉ") : d.leave ? U.leaveTypeLabel(d.leave) : U.escapeHtml(d.shift);
-      return `<td class="cell ${cls}" data-emp="${r.employee_id}" data-day="${d.day}" title="${d.override ? "Đã đổi ca" : ""}">${txt}${d.override ? " ✱" : ""}</td>`;
+      return `<td class="cell ${cls}" data-emp="${r.employee_id}" data-day="${d.day}" data-shift="${d.override ? d.shift_id : ""}" title="${d.override ? "Đã đổi ca" : ""}">${txt}${d.override ? " ✱" : ""}</td>`;
     }).join("") + "</tr>").join("") + "</tbody>";
   await loadHolidays();
 };
@@ -944,12 +952,15 @@ $("#hol-body").addEventListener("click", async (ev) => {
 $("#btn-sch").onclick = loaders.shifts;
 $("#sch-table").addEventListener("click", async (ev) => {
   const td = ev.target.closest("td.cell"); if (!td) return;
-  const r = await askFields(`Đổi ca ngày ${U.formatDateVi(td.dataset.day)}`, [{ name: "shift", label: "Ca làm việc",
+  const r = await askFields(`Đổi ca ngày ${U.formatDateVi(td.dataset.day)}`, [{ name: "shift", label: "Ca làm việc", value: td.dataset.shift,
     options: [["", "Theo ca mặc định của nhân viên"], ...shifts.map((s) => [s.id, `${s.name} (${s.start}–${s.end})`])] }], "Lưu");
   if (!r) return;
   try {
     await api("/schedule/override", jsonOpts("PUT", { employee_id: +td.dataset.emp, day: td.dataset.day, shift_id: r.shift ? +r.shift : null }));
-    toast("Đã cập nhật lịch"); loaders.shifts();
+    toast(!r.shift && td.classList.contains("off")
+      ? "Ngày này vẫn là ngày nghỉ. Muốn tính công thì chọn một ca cụ thể."
+      : "Đã cập nhật lịch");
+    loaders.shifts();
   } catch (e) { toast("Lỗi: " + e.message); }
 });
 function openShift(s) {
@@ -1021,7 +1032,7 @@ $("#lv-q").addEventListener("input", renderLeaves);
 async function openLeaveDialog(l, approve) {
   let bal = null;
   if (l.type === "ANNUAL") {
-    try { bal = (await api("/employees/" + l.employee_id)).leave_balance; }
+    try { bal = (await api(`/employees/${l.employee_id}?year=${l.day_from.slice(0, 4)}`)).leave_balance; }
     catch (e) { return toast("Lỗi: " + e.message); }
   }
   decidingLeave = { id: l.id, approve };
