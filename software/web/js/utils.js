@@ -187,7 +187,7 @@
   function cameraError(e) {
     const name = (e && e.name) || "";
     if (name === "NotAllowedError") return "Chưa được phép dùng camera. Hãy bật quyền camera trong cài đặt của hệ điều hành hoặc trình duyệt.";
-    if (name === "NotFoundError") return "Không tìm thấy camera nào. Hãy cắm webcam; nếu chạy trong máy ảo thì gắn camera vào máy ảo trước.";
+    if (name === "NotFoundError") return "Không tìm thấy camera nào. Hãy cắm webcam rồi thử lại.";
     if (name === "NotReadableError" || name === "AbortError") return "Camera đang bị ứng dụng khác chiếm. Hãy đóng ứng dụng đó rồi thử lại.";
     return "Không mở được camera: " + ((e && e.message) || "không rõ lý do");
   }
