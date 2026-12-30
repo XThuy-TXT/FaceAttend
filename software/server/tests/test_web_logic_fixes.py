@@ -155,3 +155,49 @@ def test_negative_annual_leave_days_rejected():
         h = {"Authorization": "Bearer " + tok}
         r = c.post("/api/employees", headers=h, json={"code": "NVx", "name": "A", "annual_leave_days": -5})
         assert r.status_code == 422
+
+
+# ---------- Sửa giờ ca: lịch các ngày trước phải trỏ tới đúng bản giờ cũ ----------
+def _two_shifts(db, hr, att):
+    a = hr.create_shift("Ca A", "06:00", "10:00", 5)["id"]
+    b = hr.create_shift("Ca B", "13:00", "17:00", 5)["id"]
+    e = mk(db, shift_ids=[a, b])
+    db.q("UPDATE employees SET created_at='2026-12-01T00:00:00'")
+    db.q("UPDATE shift_history SET set_at='2026-12-01T00:00:00'")
+    return a, b, e
+
+
+def test_editing_one_of_two_shifts_keeps_the_other_absence(env):
+    db, hr, att, ids = env
+    a, b, e = _two_shifts(db, hr, att)
+    att.record(e["id"], D(22, 6), kind="IN"); att.record(e["id"], D(22, 10), kind="OUT")   # đi ca A, vắng ca B
+    hr.update_shift(a, "Ca A", "05:30", "09:30", 5)
+    exp = hr.expected_shifts(e, "2026-12-22")
+    done = {r["shift_id"] for r in db.rows("SELECT shift_id FROM attendance WHERE day='2026-12-22'")}
+    assert [s["id"] for s in exp if s["id"] not in done] == [b]      # vẫn vắng ca B, không vắng oan ca A
+    assert [s["start_str"] for s in exp] == ["06:00", "13:00"]       # ngày cũ vẫn theo giờ cũ
+    today = date.today().isoformat()
+    assert [s["start_str"] for s in hr.shifts_for(e["id"], today)] == ["05:30", "13:00"]
+
+
+def test_each_past_day_keeps_the_hours_of_its_time(env):
+    db, hr, att, ids = env
+    a, b, e = _two_shifts(db, hr, att)
+    att.record(e["id"], D(21, 6), kind="IN")
+    hr.update_shift(a, "Ca A", "05:30", "09:30", 5)
+    db.q("UPDATE shifts SET used_until='2026-12-22' WHERE copy_of=?", (a,))   # như thể đã sửa từ ngày 22
+    att.record(e["id"], D(23, 5, 30), kind="IN")
+    hr.update_shift(a, "Ca A", "05:00", "09:00", 5)
+    starts = [hr.shifts_for(e["id"], d)[0]["start_str"] for d in ("2026-12-21", "2026-12-23", date.today().isoformat())]
+    assert starts == ["06:00", "05:30", "05:00"]
+
+
+def test_overnight_shift_can_finish_after_hours_are_edited(env):
+    db, hr, att, ids = env
+    n = hr.create_shift("Ca khuya", "22:00", "06:00", 5)["id"]
+    e = mk(db, shift_ids=[n])["id"]
+    att.record(e, D(22, 22), kind="IN")
+    hr.update_shift(n, "Ca khuya", "21:00", "05:00", 5)
+    r = att.record(e, D(23, 6), kind="OUT")
+    assert r["recorded"] and r["status"] == "NORMAL_OUT"
+    assert [x["kind"] for x in db.list_attendance_for_shift(e, "2026-12-22", r["shift_id"])] == ["IN", "OUT"]

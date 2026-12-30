@@ -233,8 +233,8 @@ class HRService:
         while self.db.row("SELECT 1 FROM shifts WHERE name=?", (name,)):
             n += 1
             name = f"{base} {n}"
-        copy = self.db.q("INSERT INTO shifts(name,start,end,grace,deleted) VALUES (?,?,?,?,1)",
-                         (name, old["start"], old["end"], old["grace"])).lastrowid
+        copy = self.db.q("INSERT INTO shifts(name,start,end,grace,deleted,copy_of,used_until) VALUES (?,?,?,?,1,?,?)",
+                         (name, old["start"], old["end"], old["grace"], shift_id, today)).lastrowid
         self.db.q("UPDATE attendance SET shift_id=? WHERE shift_id=? AND day<?", (copy, shift_id, today))
         self.db.q("UPDATE shift_overrides SET shift_id=? WHERE shift_id=? AND day<?", (copy, shift_id, today))
 
@@ -273,6 +273,11 @@ class HRService:
             self.db.q("INSERT INTO shift_overrides(employee_id,day,shift_id) VALUES (?,?,?) "
                       "ON CONFLICT(employee_id,day) DO UPDATE SET shift_id=excluded.shift_id", (emp_id, day, shift_id))
 
+    def _as_of(self, r: dict, day: str) -> dict:
+        """Ca theo đúng giờ của ngày đó: ngày trước khi sửa giờ thì lấy bản giữ giờ cũ."""
+        return self.db.row("SELECT * FROM shifts WHERE copy_of=? AND used_until>? ORDER BY used_until, id LIMIT 1",
+                           (r["id"], day)) or r
+
     def shifts_for(self, emp_id: int, day: str) -> list[dict]:
         """Ca áp dụng cho 1 người trong 1 ngày: đổi ca riêng > ca được gán vào thời điểm đó > mặc định công ty."""
         ov = self.db.row(
@@ -280,14 +285,14 @@ class HRService:
             (emp_id, day),
         )
         if ov:
-            return [self._shift_dict(ov)]
+            return [self._shift_dict(self._as_of(ov, day))]
         past = self.db.assignment_on(emp_id, day)
         sids = past["ids"] if past else self.db.get_employee_shift_ids(emp_id)
         if sids:
             placeholders = ",".join("?" * len(sids))
             rows = self.db.rows(f"SELECT * FROM shifts WHERE id IN ({placeholders}) ORDER BY start, id", sids)
             if rows:
-                return [self._shift_dict(r) for r in rows]
+                return sorted((self._shift_dict(self._as_of(r, day)) for r in rows), key=lambda s: s["start"])
         s, e, g = self.default_shift
         overnight = e < s
         return [{

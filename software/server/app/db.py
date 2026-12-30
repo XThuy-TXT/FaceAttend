@@ -246,8 +246,11 @@ class Database:
         for col in ("original_ts", "edited_by"):  # vết khi quản trị viên sửa giờ đã chấm
             if col not in acols:
                 self._conn.execute(f"ALTER TABLE attendance ADD COLUMN {col} TEXT")
-        if "deleted" not in {r[1] for r in self._conn.execute("PRAGMA table_info(shifts)")}:
-            self._conn.execute("ALTER TABLE shifts ADD COLUMN deleted INTEGER DEFAULT 0")
+        scols = {r[1] for r in self._conn.execute("PRAGMA table_info(shifts)")}
+        # copy_of, used_until: bản ẩn giữ giờ cũ của ca copy_of, dùng cho các ngày trước used_until
+        for col, ddl in (("deleted", "INTEGER DEFAULT 0"), ("copy_of", "INTEGER"), ("used_until", "TEXT")):
+            if col not in scols:
+                self._conn.execute(f"ALTER TABLE shifts ADD COLUMN {col} {ddl}")
         if "photo" not in {r[1] for r in self._conn.execute("PRAGMA table_info(face_embeddings)")}:
             self._conn.execute("ALTER TABLE face_embeddings ADD COLUMN photo BLOB")
         # Di trú cột shift_id cũ của nhân viên sang bảng nhiều-nhiều employee_shifts
