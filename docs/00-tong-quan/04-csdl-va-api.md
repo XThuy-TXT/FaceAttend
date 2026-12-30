@@ -67,6 +67,8 @@ Xoá nhân viên sẽ xoá dây chuyền (`ON DELETE CASCADE`) toàn bộ mẫu 
 | GET/POST/PUT/DELETE | `/api/shifts` · PUT `/api/schedule/override` · GET `/api/schedule` | Ca làm việc, đổi ca, lịch tuần |
 | GET/POST | `/api/departments` | Phòng ban + trưởng phòng |
 | GET | `/api/payroll?month=` · `/api/payroll/export.csv` | Bảng lương |
+| GET/POST | `/api/overtime?month=` · DELETE `/api/overtime/{employee_id}/{day}` | Đăng ký tăng ca (chỉ ADMIN) |
+| GET/PUT | `/api/late-penalty?month=` | Tiền phạt mỗi phút đi muộn theo tháng (chỉ ADMIN) |
 | PUT | `/api/employees/{id}/pin` · `/role` (`MANAGER` hoặc `EMPLOYEE`) · POST `/reset-password` | PIN cửa, vai trò, đặt lại mật khẩu |
 | GET/POST/PUT/DELETE | `/api/zones` · GET `/api/access/logs` | Khu vực cửa, nhật ký ra vào |
 | POST | `/api/access/scan` · `/api/access/door` · `/api/devices/{cam}/face-check` | Cho trạm RFID (API key) |

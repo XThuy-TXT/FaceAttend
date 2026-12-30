@@ -11,6 +11,7 @@ Cập nhật: 26/12/2026 · Lệnh: `.venv/bin/python -m pytest -q`, `node --tes
 | `software/server/tests/test_admin_and_manual_leave.py` | Quản lý tài khoản quản trị & nghỉ phép thủ công | 2 | 2 đạt |
 | `software/server/tests/test_auth.py` | Đăng nhập, token, phân quyền | 5 | 5 đạt |
 | `software/server/tests/test_hr.py` | Ca, nghỉ phép, bảng lương | 8 | 8 đạt |
+| `software/server/tests/test_overtime.py` | Tăng ca, mức phạt, phép trước ngày vào làm, hai ca, ca đêm chồng ca sáng | 9 | 9 đạt |
 | `software/server/tests/test_shift_rules.py` | Quy tắc đa ca & ca đêm | 5 | 5 đạt |
 | `software/server/tests/test_access.py` | Kiểm soát ra vào RFID/PIN/khuôn mặt | 11 | 11 đạt |
 | `software/server/tests/test_attcodec.py` | att_codec (server) | 4 | 4 đạt |

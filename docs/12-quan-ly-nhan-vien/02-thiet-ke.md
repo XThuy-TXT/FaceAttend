@@ -30,6 +30,8 @@ Thiết kế giữ nguyên nguyên tắc ADR-004: **một API cho mọi giao di�
 | `shift_overrides` | `(employee_id, day)` khoá chính, `shift_id` |
 | `salary_history` | `(employee_id, month_from)` khoá chính, `base_salary, allowance` |
 | `holidays` | `day` khoá chính, `name` |
+| `overtime` | `(employee_id, day)` khoá chính, `minutes, note` |
+| `penalty_history` | `month_from` khoá chính, `amount` |
 | `leave_requests` | `type, day_from, day_to, days, reason, status, approver_id, note, created_at, decided_at` |
 | `zones` | `name, device_id, camera_id, require_face, require_pin, only_in_shift, is_entrance, all_staff` |
 | `zone_permissions` | `(zone_id, employee_id)` |
@@ -60,12 +62,15 @@ Thiết kế giữ nguyên nguyên tắc ADR-004: **một API cho mọi giao di�
 ## Ca làm việc
 Thứ tự ưu tiên để xác định ca của một người trong một ngày: **đổi ca riêng ngày đó → ca mặc định của người đó → giờ chung của công ty** (`FA_SHIFT_START/END/GRACE`). Ca được lưu bằng phút trong ngày, và bắt buộc `start < end` (chưa hỗ trợ ca qua đêm).
 
+Xếp ca từng ngày ở Lịch tuần: ca mới phải cách ca của ngày trước và ngày sau ít nhất 60 phút, để ca đêm không chồng hoặc sát ca sáng hôm sau.
+
 ## Nghỉ phép
 - Số ngày tính bằng ngày T2–T6 trừ ngày lễ trong khoảng, cộng ngày nghỉ được xếp ca riêng (`work_days`). Đơn vắt qua hai năm thì mỗi năm trừ phần của mình; ngày có đi làm thì không mất phép.
 - Không ghi nghỉ thủ công và không duyệt đơn nếu trùng ngày nghỉ khác, để không trừ phép hai lần.
 - Từ chối khi: loại sai, ngày ngược, toàn ngày nghỉ, **trùng** một đơn đang chờ hoặc đã duyệt (409), phép năm vượt số còn lại (tính cả đơn đang chờ).
 - Trạng thái: `PENDING → APPROVED | REJECTED`. Người gửi có thể huỷ khi còn `PENDING` (thành `CANCELLED`).
 - Phép năm và ốm **có lương**; việc riêng và không lương thì không.
+- Không ghi nghỉ trước ngày vào làm; phép đã duyệt rơi vào trước ngày vào làm thì không trả lương.
 
 ## Bảng lương
 ```
@@ -73,10 +78,13 @@ standard_days = số ngày T2–T6 của tháng (gồm cả ngày lễ)
 paid_days     = ngày công + phép có lương + ngày lễ rơi vào T2–T6
 net_salary    = làm_tròn_nghìn( base_salary / standard_days × paid_days
                                 + allowance × min(1, paid_days / standard_days)
-                                − late_minutes × FA_LATE_PENALTY )
+                                + overtime_pay
+                                − late_minutes × mức phạt mỗi phút )
+overtime_pay  = base_salary / standard_days / 8 × số giờ × hệ số (150% ngày thường, 200% cuối tuần, 300% ngày lễ)
 ```
 - **Ngày công** (`work_credits`): một ca là 1 công; thời gian làm trong giờ ca chưa được nửa ca thì 0,5 công. Mỗi ngày nhiều nhất 1 công. Ca chưa có lượt kết thúc tạm tính 1 công và được đếm ở `missing_out`.
-- **Phạt muộn:** `FA_LATE_PENALTY` mặc định 1 000 đ/phút. Ngày chỉ tính nửa công thì không phạt muộn thêm.
+- **Tăng ca** (bảng `overtime`): quản trị viên đăng ký số giờ làm thêm cho từng người từng ngày ở Bảng lương (0,5 đến 12 giờ). Chỉ trả tiền cho ngày có lượt vào ca. Ngày có đăng ký tăng ca thì hạn chấm kết thúc ca (3 tiếng sau giờ tan ca) được cộng thêm số giờ đó.
+- **Phạt muộn:** mặc định 1 000 đ/phút (`FA_LATE_PENALTY`), sửa được ở Bảng lương theo tháng áp dụng (bảng `penalty_history`), các tháng trước giữ mức cũ. Ngày chỉ tính nửa công thì không phạt muộn thêm.
 - **Cuối tuần, ngày lễ:** chỉ tính công khi quản trị viên đã xếp ca ngày đó ở Lịch tuần (xếp sau cũng được). Chưa xếp thì đếm ở `unscheduled_days`.
 - **Ngày lễ** (bảng `holidays`): hưởng nguyên lương, không tính vắng, không trừ phép; người đang nghỉ không lương thì không hưởng. Mỗi năm server tự thêm 1/1, 30/4, 1/5, 2/9, 24/11; quản trị viên thêm Tết Nguyên đán, Giỗ Tổ, ngày liền kề 2/9 và nghỉ bù.
 - **Mức lương theo tháng** (bảng `salary_history`): đổi lương từ tháng nào thì các tháng trước giữ mức cũ. Người chưa từng nhập lương thì mức đầu tiên dùng cho mọi tháng.

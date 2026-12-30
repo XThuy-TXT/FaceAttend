@@ -189,6 +189,18 @@ class ManualLeaveIn(BaseModel):
     reason: str = ""
 
 
+class OvertimeIn(BaseModel):
+    employee_id: int
+    day: str
+    hours: float
+    note: str = ""
+
+
+class LatePenaltyIn(BaseModel):
+    amount: int
+    month_from: str
+
+
 class HolidayIn(BaseModel):
     name: str
     day_from: str
@@ -353,7 +365,7 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
         return {"shift_start": f(cfg.shift_start), "shift_end": f(cfg.shift_end),
                 "grace_minutes": cfg.grace_minutes, "threshold": cfg.match_threshold,
                 "cooldown_seconds": cfg.cooldown_seconds, "leave_types": LEAVE_TYPES,
-                "contract_types": CONTRACT_TYPES, "late_penalty_per_minute": hr.late_penalty,
+                "contract_types": CONTRACT_TYPES, "late_penalty_per_minute": hr.late_penalty_on(date.today().strftime("%Y-%m")),
                 "liveness_enabled": cfg.liveness_enabled,
                 "liveness_passive_threshold": cfg.liveness_passive_threshold}
 
@@ -1075,7 +1087,7 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
                 dt = datetime.fromisoformat(g["out"]) - datetime.fromisoformat(g["in"])
                 g["hours"] = max(0.0, round(dt.total_seconds() / 3600.0, 1))
             elif g["in"]:
-                g["missing_out"] = hr.out_overdue(g["day"], g["shift_id"], now_dt)
+                g["missing_out"] = hr.out_overdue(g["day"], g["shift_id"], now_dt, g["employee_id"])
             if g["in"]:
                 g["half_day"] = hr.shift_credit(g["day"], g["shift_id"], g["in"], g["out"]) < 1
                 g["unscheduled"] = not hr.is_workday(g["employee_id"], date.fromisoformat(g["day"]))
@@ -1339,6 +1351,30 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
         iot.publish("leave_decided", {"employee_code": out["code"], "status": out["status"]})
         return out
 
+    # ---------------- tăng ca, tiền phạt muộn ----------------
+    @app.get("/api/overtime")
+    def list_overtime(month: Optional[str] = None, user: dict = Depends(admin)):
+        return hr.list_overtime(month or date.today().strftime("%Y-%m"))
+
+    @app.post("/api/overtime", status_code=201)
+    def set_overtime(body: OvertimeIn, user: dict = Depends(admin)):
+        return hr.set_overtime(body.employee_id, body.day, body.hours, body.note)
+
+    @app.delete("/api/overtime/{employee_id}/{day}")
+    def delete_overtime(employee_id: int, day: str, user: dict = Depends(admin)):
+        if not hr.delete_overtime(employee_id, day):
+            raise HTTPException(404, "Không tìm thấy giờ tăng ca")
+        return {"deleted": day}
+
+    @app.get("/api/late-penalty")
+    def get_late_penalty(month: Optional[str] = None, user: dict = Depends(admin)):
+        return {"amount": hr.late_penalty_on(month or date.today().strftime("%Y-%m"))}
+
+    @app.put("/api/late-penalty")
+    def set_late_penalty(body: LatePenaltyIn, user: dict = Depends(admin)):
+        hr.set_late_penalty(body.amount, body.month_from)
+        return {"amount": hr.late_penalty_on(body.month_from)}
+
     # ---------------- bảng lương ----------------
     @app.get("/api/payroll")
     def payroll(month: Optional[str] = None, user: dict = Depends(staff)):
@@ -1352,12 +1388,12 @@ def create_app(cfg: Settings | None = None, engine=None, iot: IoTPublisher | Non
         w = csv.writer(buf)
         w.writerow(["Ma NV", "Ho ten", "Phong ban", "Ngay chuan", "Ngay cong", "Phep co luong", "Ngay le", "Nghi khong luong",
                     "Vang", "Phut muon", "Luong co ban", "Phu cap thang", "Phu cap duoc huong", "Luong ngay",
-                    "Phat muon", "Thuc linh", "Ca thieu luot ra", "Ngay nghi di lam chua xep ca"])
+                    "Phat muon", "Thuc linh", "Ca thieu luot ra", "Ngay nghi di lam chua xep ca", "Gio tang ca", "Tien tang ca"])
         for r in rows:
             w.writerow([r["code"], r["name"], r["department"], r["standard_days"], r["days_present"],
                         r["paid_leave"] - r["holidays"], r["holidays"], r["unpaid_leave"], r["absent"], r["late_minutes"], r["base_salary"],
                         r["allowance_full"], r["allowance"], r["daily_rate"], r["late_penalty"], r["net_salary"],
-                        r["missing_out"], r["unscheduled_days"]])
+                        r["missing_out"], r["unscheduled_days"], r["overtime_hours"], r["overtime_pay"]])
         return StreamingResponse(iter(["﻿" + buf.getvalue()]), media_type="text/csv",
                                  headers={"Content-Disposition": f"attachment; filename=bangluong-{m}.csv"})
 

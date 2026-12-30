@@ -92,6 +92,19 @@ CREATE TABLE IF NOT EXISTS holidays (
     day TEXT PRIMARY KEY,         -- YYYY-MM-DD, nghỉ hưởng nguyên lương
     name TEXT NOT NULL
 );
+-- Giờ làm thêm quản trị viên đăng ký, mỗi người mỗi ngày một dòng.
+CREATE TABLE IF NOT EXISTS overtime (
+    employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    day TEXT NOT NULL,            -- YYYY-MM-DD, ngày của ca
+    minutes INTEGER NOT NULL,
+    note TEXT DEFAULT '',
+    PRIMARY KEY (employee_id, day)
+);
+-- Tiền phạt mỗi phút đi muộn theo thời gian. Chưa có dòng nào <= tháng cần tính thì dùng FA_LATE_PENALTY.
+CREATE TABLE IF NOT EXISTS penalty_history (
+    month_from TEXT PRIMARY KEY,  -- 'YYYY-MM'
+    amount INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS app_meta (
     key TEXT PRIMARY KEY,
     value TEXT DEFAULT ''

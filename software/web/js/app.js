@@ -645,7 +645,7 @@ function renderReport() {
       <td class="mono">${U.escapeHtml(r.code)}</td><td>${U.escapeHtml(r.name)}</td><td>${U.escapeHtml(r.department || "–")}</td>
       <td class="num">${r.days_present}</td><td class="num">${r.leave_days || 0}</td><td class="num">${r.late_count}</td>
       <td class="num">${r.late_minutes}</td><td class="num">${r.early_leave_count}</td>
-      <td><span class="bar-track"><span class="bar-fill ${barCls}" style="width:${rRate}%"></span></span><span class="mono">${r.days_attended ? rRate + "%" : "–"}</span></td>
+      <td><span class="bar-track"><span class="bar-fill ${barCls}" style="width:${rRate}%"></span></span><span class="mono">${r.shifts_attended ? rRate + "%" : "–"}</span></td>
     </tr>`;
   }).join("") || `<tr><td colspan="9" class="sub">Không có dữ liệu</td></tr>`;
 }
@@ -1082,12 +1082,12 @@ function renderPayroll() {
     <td class="num">${r.standard_days}</td><td class="num">${r.days_present}${r.missing_out ? `<br><span class="badge warn" style="white-space:nowrap" title="Ca có giờ vào nhưng thiếu giờ kết thúc, vẫn tính công. Xem và sửa ở Bảng chấm công">${r.missing_out} ca thiếu giờ ra</span>` : ""}${r.half_days ? `<br><span class="sub" style="margin:0;white-space:nowrap">${r.half_days} ngày nửa công</span>` : ""}${r.unscheduled_days ? `<br><span class="badge warn" style="white-space:nowrap" title="Đi làm cuối tuần hoặc ngày lễ mà chưa được xếp ca nên chưa tính công. Xếp ca ngày đó ở Ca làm việc, Lịch tuần thì được tính">${r.unscheduled_days} ngày chưa xếp ca</span>` : ""}</td><td class="num">${r.paid_leave}${r.holidays ? `<br><span class="sub" style="margin:0;white-space:nowrap">gồm ${r.holidays} ngày lễ</span>` : ""}</td>
     <td class="num">${r.unpaid_leave}</td><td class="num">${r.absent}</td><td class="num">${r.late_minutes}</td>
     <td class="num">${r.base_salary > 0 ? U.formatMoney(r.base_salary) : '<span class="badge warn">Chưa nhập</span>'}</td>
-    <td class="num">${U.formatMoney(r.allowance)}</td><td class="num">${U.formatMoney(-r.late_penalty)}</td>
+    <td class="num">${U.formatMoney(r.allowance)}</td><td class="num">${U.formatMoney(r.overtime_pay)}${r.overtime_hours ? `<br><span class="sub" style="margin:0;white-space:nowrap">${r.overtime_hours} giờ</span>` : ""}${r.overtime_unpaid_hours ? `<br><span class="badge warn" style="white-space:nowrap" title="Đã đăng ký tăng ca nhưng ngày đó không có lượt vào ca nên chưa tính tiền">${r.overtime_unpaid_hours} giờ chưa tính</span>` : ""}</td><td class="num">${U.formatMoney(-r.late_penalty)}</td>
     <td class="num"><strong>${U.formatMoney(r.net_salary)}</strong></td>
-    <td style="text-align:right"><button class="btn sm" data-sal="${r.employee_id}" style="white-space:nowrap">Sửa lương</button></td></tr>`).join("")
-    || `<tr><td colspan="14" class="sub">Không có nhân viên phù hợp</td></tr>`;
+    <td style="text-align:right"><button class="btn sm" data-sal="${r.employee_id}" style="white-space:nowrap" title="Sửa lương và phụ cấp">Sửa</button></td></tr>`).join("")
+    || `<tr><td colspan="15" class="sub">Không có nhân viên phù hợp</td></tr>`;
   $("#pay-foot").innerHTML = rows.length ? `<tr><td colspan="10">Tổng (${rows.length} nhân viên)</td>
-    <td class="num">${U.formatMoney(t.allowance)}</td><td class="num">${U.formatMoney(-t.penalty)}</td>
+    <td class="num">${U.formatMoney(t.allowance)}</td><td class="num">${U.formatMoney(t.overtime)}</td><td class="num">${U.formatMoney(-t.penalty)}</td>
     <td class="num">${U.formatMoney(t.net)}</td><td></td></tr>` : "";
 }
 loaders.payroll = async () => {
@@ -1098,8 +1098,52 @@ loaders.payroll = async () => {
   const rows = await api("/payroll?month=" + encodeURIComponent(month));
   if (month !== $("#pay-month").value) return; // người dùng đã chọn tháng khác trong lúc chờ
   payRows = rows;
+  $("#pen-now").textContent = `Phạt đi muộn: ${U.formatMoney((await api("/late-penalty?month=" + encodeURIComponent(month))).amount)} mỗi phút`;
+  await loadOvertime(month);
   $("#pay-note").textContent = month === thisMonth ? "Tháng đang chạy: công tạm tính đến hôm nay, đã cộng cả ngày phép được duyệt đến cuối tháng." : "";
   renderPayroll();
+};
+async function loadOvertime(month) {
+  const rows = await api("/overtime?month=" + encodeURIComponent(month));
+  $("#ot-body").innerHTML = rows.map((r) => `<tr><td>${U.formatDateVi(r.day)}</td><td class="mono">${U.escapeHtml(r.code)}</td><td>${U.escapeHtml(r.name)}</td>
+    <td class="num">${r.hours}</td><td class="num">${r.rate * 100}%</td><td>${U.escapeHtml(r.note || "–")}</td>
+    <td>${r.attended ? '<span class="badge ok">Tính lương</span>' : '<span class="badge warn" title="Ngày này chưa có lượt vào ca nên chưa tính tiền">Chưa có chấm công</span>'}</td>
+    <td style="text-align:right"><button class="btn sm danger" data-odel="${r.employee_id}" data-oday="${r.day}">Xoá</button></td></tr>`).join("")
+    || `<tr><td colspan="8" class="sub">Tháng này chưa đăng ký tăng ca</td></tr>`;
+}
+$("#btn-add-ot").onclick = async () => {
+  try {
+    const month = $("#pay-month").value, today = U.isoDate(new Date());
+    const emps = (await api("/employees")).filter((e) => e.active && e.contract_type !== "RESIGNED");
+    if (!emps.length) return toast("Chưa có nhân viên đang làm");
+    const r = await askFields("Đăng ký tăng ca", [
+      { name: "employee_id", label: "Nhân viên", options: emps.map((e) => [e.id, `${e.code} · ${e.name}`]) },
+      { name: "day", label: "Ngày", type: "date", value: today.startsWith(month) ? today : month + "-01" },
+      { name: "hours", label: "Số giờ làm thêm (0,5 đến 12)", value: "2" }, { name: "note", label: "Lý do" }], "Lưu");
+    if (!r) return;
+    const hours = Number(r.hours.trim().replace(",", "."));
+    if (!r.day || !(hours > 0)) return toast("Hãy chọn ngày và nhập số giờ");
+    await api("/overtime", jsonOpts("POST", { employee_id: +r.employee_id, day: r.day, hours, note: r.note }));
+    $("#pay-month").value = r.day.slice(0, 7);
+    toast("Đã lưu giờ tăng ca"); reloadPayroll();
+  } catch (e) { toast("Lỗi: " + e.message); }
+};
+$("#ot-body").addEventListener("click", async (ev) => {
+  const { odel, oday } = ev.target.dataset; if (!odel) return;
+  if (!(await askConfirm("Xoá giờ tăng ca", `Xoá giờ tăng ca ngày ${U.formatDateVi(oday)}? Bảng lương sẽ tính lại.`))) return;
+  try { await api(`/overtime/${odel}/${oday}`, { method: "DELETE" }); toast("Đã xoá giờ tăng ca"); reloadPayroll(); }
+  catch (e) { toast("Lỗi: " + e.message); }
+});
+$("#btn-pen").onclick = async () => {
+  try {
+    const month = $("#pay-month").value, now = await api("/late-penalty?month=" + encodeURIComponent(month));
+    const r = await askFields("Tiền phạt đi muộn", [{ name: "amount", label: "Số tiền mỗi phút muộn (₫), 0 là không phạt", type: "number", value: now.amount },
+      { name: "month_from", label: "Áp dụng từ tháng (các tháng trước giữ mức cũ)", type: "month", value: month }], "Lưu");
+    if (!r) return;
+    if (!/^\d{1,7}$/.test(r.amount) || !r.month_from) return toast("Hãy nhập số tiền nguyên, không âm và chọn tháng");
+    await api("/late-penalty", jsonOpts("PUT", { amount: +r.amount, month_from: r.month_from }));
+    toast("Đã lưu tiền phạt"); reloadPayroll();
+  } catch (e) { toast("Lỗi: " + e.message); }
 };
 const reloadPayroll = () => loaders.payroll().catch((e) => toast("Lỗi: " + e.message));
 $("#btn-pay").onclick = reloadPayroll;

@@ -10,6 +10,9 @@ from .db import Database, is_working, now_iso
 LEAVE_TYPES = {"ANNUAL": "Phép năm", "SICK": "Ốm", "PERSONAL": "Việc riêng (không lương)", "UNPAID": "Không lương"}
 AFTER_SHIFT_OUT_MIN = 180  # sau khi hết ca còn được chấm "Kết thúc ca" trong khoảng này
 PAID_LEAVE = {"ANNUAL", "SICK"}
+HOURS_PER_DAY = 8  # lương giờ = lương ngày / 8
+MAX_OVERTIME_HOURS = 12
+MIN_DAY_GAP_MIN = 60  # hai ca ở hai ngày liền nhau phải cách nhau ít nhất chừng này
 DEFAULT_SHIFTS = [
     ("Hành chính", "08:00", "17:00", 10),
     ("Ca sáng", "06:00", "14:00", 5),
@@ -69,7 +72,7 @@ class HRService:
         self.db = db
         self.default_shift = default_shift  # (start_min, end_min, grace)
         self._holidays: dict[str, str] | None = None  # {ngày: tên}, đọc lại sau mỗi lần sửa danh sách
-        self.late_penalty = int(os.environ.get("FA_LATE_PENALTY", "1000"))  # VND / phút muộn
+        self.late_penalty = int(os.environ.get("FA_LATE_PENALTY", "1000"))  # VND / phút muộn, khi chưa chỉnh trên Website
 
     # ================= phòng ban =================
     def list_departments(self) -> list[dict]:
@@ -266,12 +269,40 @@ class HRService:
         self.db.q("UPDATE shifts SET deleted=1, name=? WHERE id=?", (name, shift_id))
 
     def set_override(self, emp_id: int, day: str, shift_id: int | None) -> None:
+        try:
+            day = date.fromisoformat(day).isoformat()
+        except ValueError:
+            raise HRError(422, "Ngày phải có dạng YYYY-MM-DD") from None
         if shift_id is None:
+            old = self.db.row("SELECT shift_id FROM shift_overrides WHERE employee_id=? AND day=?", (emp_id, day))
             self.db.q("DELETE FROM shift_overrides WHERE employee_id=? AND day=?", (emp_id, day))
+            try:  # trở về ca đang gán, ca đó cũng không được chồng ngày bên cạnh
+                if old and self.is_workday(emp_id, date.fromisoformat(day)):
+                    for s in self.shifts_for(emp_id, day):
+                        self._check_neighbour_days(emp_id, day, s)
+            except HRError:
+                self.db.q("INSERT INTO shift_overrides(employee_id,day,shift_id) VALUES (?,?,?)", (emp_id, day, old["shift_id"]))
+                raise
         else:
             self.validate_employee_shifts([shift_id])
+            self._check_neighbour_days(emp_id, day, self.shift_by_id(shift_id))
             self.db.q("INSERT INTO shift_overrides(employee_id,day,shift_id) VALUES (?,?,?) "
                       "ON CONFLICT(employee_id,day) DO UPDATE SET shift_id=excluded.shift_id", (emp_id, day, shift_id))
+
+    def _check_neighbour_days(self, emp_id: int, day: str, new: dict) -> None:
+        """Ca xếp cho một ngày không được chồng hoặc sát ca của ngày trước và ngày sau (ca đêm kéo sang sáng hôm sau)."""
+        d = date.fromisoformat(day)
+        a0, a1 = shift_bounds(d, new["start"], new["end"])
+        for other in (d - timedelta(days=1), d + timedelta(days=1)):
+            if not self.is_workday(emp_id, other) or self.leave_on(emp_id, other.isoformat()):
+                continue
+            for s in self.shifts_for(emp_id, other.isoformat()):
+                b0, b1 = shift_bounds(other, s["start"], s["end"])
+                gap = ((b0 - a1) if other > d else (a0 - b1)).total_seconds() / 60
+                if gap < MIN_DAY_GAP_MIN:
+                    raise HRError(422, f"Ca '{new['name']}' ngày {d:%d/%m} " + ("bị chồng giờ với" if gap < 0 else "quá sát")
+                                  + f" ca '{s['name']}' ngày {other:%d/%m}. Hai ca phải cách nhau ít nhất "
+                                  f"{MIN_DAY_GAP_MIN} phút, hãy đổi ca ngày {other:%d/%m} trước")
 
     def _as_of(self, r: dict, day: str) -> dict:
         """Ca theo đúng giờ của ngày đó: ngày trước khi sửa giờ thì lấy bản giữ giờ cũ."""
@@ -360,6 +391,66 @@ class HRService:
         gone = self.db.q("DELETE FROM holidays WHERE day=?", (day,)).rowcount > 0
         self._holidays = None
         return gone
+
+    # ================= tăng ca và tiền phạt muộn =================
+    def overtime_rate(self, d: date) -> float:
+        """Hệ số lương làm thêm giờ: ngày thường 150%, cuối tuần 200%, ngày lễ 300%."""
+        return 3 if d.isoformat() in self.holidays() else 2 if d.weekday() >= 5 else 1.5
+
+    def list_overtime(self, month: str, employee_id: int | None = None) -> list[dict]:
+        try:
+            d1, d2 = month_range(month)
+        except ValueError:
+            raise HRError(422, "Tháng phải có dạng YYYY-MM") from None
+        rows = self.db.rows(
+            "SELECT o.*, e.code, e.name, e.department, EXISTS(SELECT 1 FROM attendance a WHERE a.employee_id=o.employee_id "
+            "AND a.day=o.day AND a.kind='IN') AS attended FROM overtime o JOIN employees e ON e.id=o.employee_id "
+            "WHERE o.day>=? AND o.day<=?" + (" AND o.employee_id=?" if employee_id else "") + " ORDER BY o.day DESC, e.code",
+            (d1.isoformat(), d2.isoformat()) + ((employee_id,) if employee_id else ()))
+        for r in rows:
+            r["hours"] = r.pop("minutes") / 60
+            r["rate"] = self.overtime_rate(date.fromisoformat(r["day"]))
+        return rows
+
+    def set_overtime(self, emp_id: int, day: str, hours: float, note: str = "") -> dict:
+        """Đăng ký giờ làm thêm của một người trong một ngày; đăng ký lại cùng ngày thì thay số giờ cũ."""
+        emp = self.db.get_employee(emp_id)
+        if not emp:
+            raise HRError(404, "Không tìm thấy nhân viên")
+        try:
+            day = date.fromisoformat(day).isoformat()
+        except ValueError:
+            raise HRError(422, "Ngày phải có dạng YYYY-MM-DD") from None
+        if not 0 < hours <= MAX_OVERTIME_HOURS or hours * 2 != int(hours * 2):
+            raise HRError(422, f"Số giờ tăng ca phải từ 0,5 đến {MAX_OVERTIME_HOURS}, theo bước nửa giờ")
+        if day < (emp.get("hire_date") or "")[:10]:
+            raise HRError(422, "Ngày tăng ca trước ngày vào làm của nhân viên")
+        left = self.employment(emp)[1]
+        if left and day >= left:
+            raise HRError(422, "Nhân viên đã nghỉ việc vào ngày này")
+        self.db.q("INSERT INTO overtime(employee_id,day,minutes,note) VALUES (?,?,?,?) ON CONFLICT(employee_id,day) "
+                  "DO UPDATE SET minutes=excluded.minutes, note=excluded.note", (emp_id, day, int(hours * 60), note.strip()))
+        return next(r for r in self.list_overtime(day[:7], emp_id) if r["day"] == day)
+
+    def delete_overtime(self, emp_id: int, day: str) -> bool:
+        return self.db.q("DELETE FROM overtime WHERE employee_id=? AND day=?", (emp_id, day)).rowcount > 0
+
+    def late_penalty_on(self, month: str) -> int:
+        """Tiền phạt mỗi phút đi muộn áp dụng cho một tháng."""
+        r = self.db.row("SELECT amount FROM penalty_history WHERE month_from<=? ORDER BY month_from DESC LIMIT 1", (month,))
+        return r["amount"] if r else self.late_penalty
+
+    def set_late_penalty(self, amount: int, month_from: str) -> None:
+        """Đổi mức phạt từ một tháng trở đi, các tháng trước giữ mức cũ."""
+        try:
+            month_from = month_range(month_from)[0].strftime("%Y-%m")
+        except ValueError:
+            raise HRError(422, "Tháng phải có dạng YYYY-MM") from None
+        if not 0 <= amount <= 1_000_000:
+            raise HRError(422, "Tiền phạt mỗi phút từ 0 đến 1.000.000 đồng")
+        self.db.q("DELETE FROM penalty_history WHERE month_from>?", (month_from,))
+        self.db.q("INSERT INTO penalty_history(month_from,amount) VALUES (?,?) ON CONFLICT(month_from) "
+                  "DO UPDATE SET amount=excluded.amount", (month_from, amount))
 
     # ================= ngày công =================
     def shift_credit(self, day: str, shift_id: int | None, in_ts: str | None, out_ts: str | None) -> float:
@@ -521,7 +612,7 @@ class HRService:
         quota = float(emp["annual_leave_days"] if emp and emp["annual_leave_days"] is not None else 12)
         # Tính theo từng ngày làm việc trong năm: đơn vắt qua năm mới thì mỗi năm trừ phần của mình,
         # ngày có đi làm thì không mất phép.
-        d1, d2 = date(year, 1, 1), date(year, 12, 31)
+        d1, d2 = max(date(year, 1, 1), self._hired(emp_id)), date(year, 12, 31)
         present = {r["day"] for r in self.db.rows(
             "SELECT DISTINCT day FROM attendance WHERE employee_id=? AND kind='IN' AND day>=? AND day<=?",
             (emp_id, d1.isoformat(), d2.isoformat()))}
@@ -535,6 +626,19 @@ class HRService:
         pending = len(days["PENDING"] - days["APPROVED"] - present)
         return {"year": year, "quota": quota, "used": used, "pending": pending, "remaining": quota - used}
 
+    def _hired(self, emp_id: int) -> date:
+        """Ngày vào làm đã nhập ở hồ sơ; chưa nhập (hoặc nhập sai dạng) thì không giới hạn."""
+        r = self.db.row("SELECT hire_date FROM employees WHERE id=?", (emp_id,))
+        try:
+            return date.fromisoformat((r["hire_date"] or "")[:10])
+        except (TypeError, ValueError):
+            return date.min
+
+    def _check_hired(self, emp_id: int, day_from: date) -> None:
+        hired = self._hired(emp_id)
+        if day_from < hired:
+            raise HRError(422, f"Nhân viên vào làm từ {hired:%d/%m/%Y}, không ghi nghỉ trước ngày đó")
+
     def create_leave(self, emp_id: int, ltype: str, day_from: str, day_to: str, reason: str = "") -> dict:
         if ltype not in LEAVE_TYPES:
             raise HRError(422, f"Loại nghỉ phải là một trong {list(LEAVE_TYPES)}")
@@ -544,6 +648,7 @@ class HRService:
             raise HRError(422, "Ngày phải có dạng YYYY-MM-DD") from None
         if d2 < d1:
             raise HRError(422, "Ngày kết thúc phải từ ngày bắt đầu trở đi")
+        self._check_hired(emp_id, d1)
         work = self.work_days(emp_id, d1, d2)
         days = len(work)
         if days == 0:
@@ -623,6 +728,7 @@ class HRService:
             raise HRError(422, "Ngày phải có dạng YYYY-MM-DD") from None
         if d2 < d1:
             raise HRError(422, "Ngày kết thúc phải từ ngày bắt đầu trở đi")
+        self._check_hired(emp_id, d1)
         same = self.db.row("SELECT status FROM leave_requests WHERE employee_id=? AND status IN ('APPROVED','PENDING') "
                            "AND day_from<=? AND day_to>=? ORDER BY status", (emp_id, day_to, day_from))
         if same and same["status"] == "APPROVED":
@@ -644,7 +750,8 @@ class HRService:
         return self.db.delete_leave(leave_id)
 
     def leave_days_in(self, emp_id: int, d1: date, d2: date) -> dict[str, str]:
-        """{ngày: loại} các ngày làm việc nghỉ có duyệt trong [d1, d2]."""
+        """{ngày: loại} các ngày làm việc nghỉ có duyệt trong [d1, d2], không tính trước ngày vào làm."""
+        d1 = max(d1, self._hired(emp_id))
         out: dict[str, str] = {}
         left = self.employment(self.db.get_employee(emp_id))[1]
         for lv in self.db.rows("SELECT * FROM leave_requests WHERE employee_id=? AND status='APPROVED' "
@@ -656,20 +763,24 @@ class HRService:
                     out[d.isoformat()] = lv["type"]
         return out
 
-    def out_overdue(self, day: str, shift_id: int | None, now: datetime) -> bool:
-        """Đã hết hạn kết thúc ca (sau giờ hết ca 3 tiếng) mà ca vẫn chưa có lượt ra."""
+    def out_overdue(self, day: str, shift_id: int | None, now: datetime, emp_id: int) -> bool:
+        """Đã hết hạn kết thúc ca (sau giờ hết ca 3 tiếng, cộng giờ tăng ca đã đăng ký) mà ca vẫn chưa có lượt ra."""
         s = self.shift_by_id(shift_id)
         start, end = (s["start"], s["end"]) if s else self.default_shift[:2]
-        return now > shift_bounds(date.fromisoformat(day), start, end)[1] + timedelta(minutes=AFTER_SHIFT_OUT_MIN)
+        ot = self.db.row("SELECT minutes FROM overtime WHERE employee_id=? AND day=?", (emp_id, day))
+        return now > shift_bounds(date.fromisoformat(day), start, end)[1] + timedelta(
+            minutes=AFTER_SHIFT_OUT_MIN + (ot["minutes"] if ot else 0))
 
     # ================= bảng lương =================
     def payroll(self, month: str, today: date | None = None, employee_id: int | None = None,
                 department: str | None = None) -> list[dict]:
-        """Lương tháng = lương ngày × ngày hưởng lương + phụ cấp theo ngày hưởng lương − phạt đi muộn.
+        """Lương tháng = lương ngày × ngày hưởng lương + phụ cấp theo ngày hưởng lương + tiền tăng ca − phạt đi muộn.
         Ngày hưởng lương = ngày công + phép có lương + ngày lễ. Lương ngày = lương cơ bản / ngày công chuẩn
         (số ngày thứ 2 - thứ 6 của tháng, gồm cả ngày lễ). Phụ cấp nhiều nhất bằng mức tháng.
         Làm dưới nửa ca = nửa công, khi đó không phạt đi muộn thêm. Cuối tuần, ngày lễ chỉ tính công khi được xếp ca.
-        Mức lương lấy theo tháng (salary_history). Ca thiếu lượt kết thúc được đếm ở missing_out để quản trị viên xem lại.
+        Tiền tăng ca = lương ngày / 8 × số giờ đăng ký × 150% (ngày thường), 200% (cuối tuần), 300% (ngày lễ),
+        chỉ trả cho ngày có chấm công vào ca.
+        Mức lương và mức phạt muộn lấy theo tháng (salary_history, penalty_history). Ca thiếu lượt kết thúc được đếm ở missing_out để quản trị viên xem lại.
         Người đã nghỉ việc vẫn có tên ở những tháng họ có công hoặc phép có lương."""
         d1, d2 = month_range(month)
         # Hôm nay chỉ tính vắng khi ca đã hết; xem theo ngày cụ thể thì tính trọn ngày đó
@@ -682,6 +793,10 @@ class HRService:
             sql += " AND id=?"; p.append(employee_id)
         if department is not None:
             sql += " AND department=?"; p.append(department)
+        rate = self.late_penalty_on(month)
+        overtime: dict[int, list[dict]] = {}
+        for r in self.list_overtime(month, employee_id):
+            overtime.setdefault(r["employee_id"], []).append(r)
         out = []
         for e in self.db.rows(sql + " ORDER BY code", p):
             joined, left = span = self.employment(e)
@@ -689,10 +804,14 @@ class HRService:
                                 "AND day>=? AND day<=?", (e["id"], d1.isoformat(), d2.isoformat()))
             att = [r for r in recs if r["kind"] == "IN"]
             outs = {(r["day"], r["shift_id"]) for r in recs if r["kind"] == "OUT"}
-            missing_out = sum(1 for k in {(r["day"], r["shift_id"]) for r in att} - outs if self.out_overdue(*k, now))
+            missing_out = sum(1 for k in {(r["day"], r["shift_id"]) for r in att} - outs if self.out_overdue(*k, now, e["id"]))
             present = {a["day"] for a in att}
             credits, unscheduled = self.work_credits(e["id"], d1, d2)
             worked = sum(credits.values())
+            ots = overtime.get(e["id"], [])
+            ot_paid = [r for r in ots if r["attended"]]
+            # Ngày nghỉ đi làm theo giờ tăng ca đã đăng ký: trả theo giờ, không cần nhắc xếp ca
+            unscheduled -= len({r["day"] for r in ot_paid} - credits.keys())
             late_min = sum(a["minutes_off"] for a in att if a["status"] == "LATE" and credits.get(a["day"]) == 1)
             leaves = {d: t for d, t in self.leave_days_in(e["id"], d1, d2).items() if not left or d < left}
             paid_leave = sum(1 for d, t in leaves.items() if t in PAID_LEAVE and d not in present)
@@ -715,15 +834,18 @@ class HRService:
             base, daily = pay["base_salary"], pay["base_salary"] / standard
             paid_days = worked + paid_leave + holidays
             allowance = round(pay["allowance"] * min(1, paid_days / standard))
-            penalty = late_min * self.late_penalty
-            net = max(0, round((daily * paid_days + allowance - penalty) / 1000) * 1000)
+            penalty = late_min * rate
+            ot_pay = round(sum(daily / HOURS_PER_DAY * r["hours"] * r["rate"] for r in ot_paid))
+            net = max(0, round((daily * paid_days + allowance + ot_pay - penalty) / 1000) * 1000)
             out.append({"employee_id": e["id"], "code": e["code"], "name": e["name"], "department": e["department"],
                         "standard_days": standard, "days_present": worked, "paid_leave": paid_leave + holidays,
                         "holidays": holidays, "half_days": sum(1 for c in credits.values() if c < 1),
                         "unscheduled_days": unscheduled,
                         "unpaid_leave": unpaid_leave, "absent": absent, "late_minutes": late_min,
                         "base_salary": base, "allowance": allowance, "allowance_full": pay["allowance"], "daily_rate": round(daily),
-                        "late_penalty": penalty, "net_salary": net, "missing_out": missing_out})
+                        "overtime_hours": sum(r["hours"] for r in ot_paid), "overtime_pay": ot_pay,
+                        "overtime_unpaid_hours": sum(r["hours"] for r in ots if not r["attended"]),
+                        "late_penalty_rate": rate, "late_penalty": penalty, "net_salary": net, "missing_out": missing_out})
         return out
 
 

@@ -117,9 +117,13 @@ class AttendanceService:
                     "end_dt": end_dt,
                 })
         items.sort(key=lambda x: (x["start_dt"], x["end_dt"]))
+        overtime = {r["day"]: r["minutes"] for r in self.db.rows(
+            "SELECT day, minutes FROM overtime WHERE employee_id=? AND day>=? AND day<=?",
+            (emp_id, (d0 - timedelta(days=1)).isoformat(), (d0 + timedelta(days=1)).isoformat()))}
         for idx, it in enumerate(items):
             next_start = items[idx + 1]["start_dt"] if idx + 1 < len(items) else None
-            default_out_end = it["end_dt"] + timedelta(minutes=AFTER_SHIFT_OUT_MIN)
+            default_out_end = it["end_dt"] + timedelta(
+                minutes=AFTER_SHIFT_OUT_MIN + overtime.get(it["day_str"], 0))  # có đăng ký tăng ca thì được ra muộn hơn
             if next_start is not None:
                 in_win_next = next_start - timedelta(minutes=BEFORE_SHIFT_MIN)
                 it["out_end"] = min(default_out_end, in_win_next) if in_win_next >= it["end_dt"] else default_out_end

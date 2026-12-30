@@ -148,6 +148,9 @@ npm ci && npm start
    - Đi làm từ nửa ca trở lên là một ngày công, dưới nửa ca là **nửa công**. Cuối tuần và ngày lễ chỉ tính công khi quản trị viên đã xếp ca ngày đó ở **Ca làm việc → Lịch tuần** (chưa xếp thì có nhãn **Chưa xếp ca**).
    - **Ngày lễ** xem và thêm ở **Ca làm việc → Ngày lễ**: nghỉ hưởng nguyên lương, không tính vắng, không trừ phép. Tết Nguyên đán và Giỗ Tổ phải thêm theo lịch từng năm.
    - **Lương:** phụ cấp tính theo ngày công; sửa lương thì chọn tháng áp dụng, các tháng trước giữ mức cũ.
+   - **Tăng ca:** vào **Bảng lương → + Tăng ca**, chọn nhân viên, ngày và số giờ. Tiền tăng ca = lương ngày ÷ 8 × số giờ × 150% (ngày thường), 200% (cuối tuần) hoặc 300% (ngày lễ), chỉ tính cho ngày có chấm công.
+   - **Tiền phạt đi muộn:** mặc định 1.000 đồng mỗi phút, đổi ở **Bảng lương → Sửa tiền phạt**.
+   - **Xếp ca từng ngày:** ca đêm không được chồng hoặc sát (dưới 60 phút) ca sáng hôm sau.
    - Ca thiếu lượt kết thúc vẫn tính công nhưng được đánh dấu **Thiếu giờ ra** ở Bảng chấm công và Bảng lương để quản trị viên xem lại.
 
 ---

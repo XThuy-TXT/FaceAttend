@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>FaceAttend-IoT · Quản trị chấm công &amp; Wokwi</title>
-  <link rel="stylesheet" href="css/style.css?v=20261229c" />
+  <link rel="stylesheet" href="css/style.css?v=20261230b" />
 </head>
 <body>
 <div class="layout">
@@ -325,7 +325,7 @@
       <!-- BẢNG LƯƠNG -->
       <section id="view-payroll" class="hidden">
         <h1>Bảng lương tháng</h1>
-        <p class="sub">Thực lĩnh = (lương cơ bản + phụ cấp) ÷ công chuẩn × (ngày công + phép có lương + ngày lễ) − phạt đi muộn. Phụ cấp nhiều nhất bằng mức tháng. Làm dưới nửa ca tính nửa công. Cuối tuần, ngày lễ chỉ tính công khi đã xếp ca ở Ca làm việc.</p>
+        <p class="sub">Thực lĩnh = (lương cơ bản + phụ cấp) ÷ công chuẩn × (ngày công + phép có lương + ngày lễ) + tiền tăng ca − phạt đi muộn. Tăng ca = lương ngày ÷ 8 × số giờ × 150% (ngày thường), 200% (cuối tuần) hoặc 300% (ngày lễ). Phụ cấp nhiều nhất bằng mức tháng. Làm dưới nửa ca tính nửa công. Cuối tuần, ngày lễ chỉ tính công khi đã xếp ca ở Ca làm việc.</p>
         <div class="grid stats">
           <div class="card stat ok"><div class="label">Tổng quỹ lương</div><div class="value money" id="pay-kpi-net">–</div></div>
           <div class="card stat"><div class="label">Tổng phụ cấp</div><div class="value money" id="pay-kpi-allowance">–</div></div>
@@ -339,12 +339,16 @@
             <label>Phòng ban <select id="pay-dept"><option value="">Tất cả phòng</option></select></label>
             <button class="btn" id="btn-pay" style="align-self:end">Tính</button>
             <span class="spacer"></span>
+            <span class="sub" id="pen-now" style="margin:0"></span><button class="btn sm" id="btn-pen">Sửa tiền phạt</button>
             <a class="btn sm" id="btn-pay-export" href="#">Xuất CSV cả tháng</a>
           </div>
           <div class="sub" id="pay-note" style="margin-bottom:10px"></div>
-          <div class="table-scroll"><table class="pay-table"><thead><tr><th>Mã</th><th>Họ tên</th><th>Phòng ban</th><th class="num" title="Số ngày thứ 2 đến thứ 6 trong tháng, gồm cả ngày lễ">Công chuẩn</th><th class="num">Ngày công</th><th class="num" title="Phép năm, nghỉ ốm và ngày lễ">Phép, lễ</th><th class="num" title="Việc riêng và nghỉ không lương">Không lương</th><th class="num">Vắng</th><th class="num" title="Phút muộn bị phạt. Ngày chỉ tính nửa công thì không phạt thêm">Phút muộn</th><th class="num">Lương CB</th><th class="num" title="Đã tính theo ngày công, phép có lương và ngày lễ">Phụ cấp</th><th class="num">Phạt</th><th class="num">Thực lĩnh</th><th></th></tr></thead>
+          <div class="table-scroll"><table class="pay-table"><thead><tr><th>Mã</th><th>Họ tên</th><th>Phòng ban</th><th class="num" title="Số ngày thứ 2 đến thứ 6 trong tháng, gồm cả ngày lễ">Công chuẩn</th><th class="num">Ngày công</th><th class="num" title="Phép năm, nghỉ ốm và ngày lễ">Phép, lễ</th><th class="num" title="Việc riêng và nghỉ không lương">Không lương</th><th class="num">Vắng</th><th class="num" title="Phút muộn bị phạt. Ngày chỉ tính nửa công thì không phạt thêm">Phút muộn</th><th class="num">Lương CB</th><th class="num" title="Đã tính theo ngày công, phép có lương và ngày lễ">Phụ cấp</th><th class="num" title="Giờ tăng ca đã đăng ký, tính cho ngày có chấm công">Tăng ca</th><th class="num">Phạt</th><th class="num">Thực lĩnh</th><th></th></tr></thead>
             <tbody id="pay-body"></tbody><tfoot id="pay-foot"></tfoot></table></div>
         </div>
+        <div class="card" style="margin-top:14px"><div class="toolbar"><strong>Tăng ca trong tháng</strong><span class="spacer"></span><button class="btn sm primary" id="btn-add-ot">+ Tăng ca</button></div>
+          <p class="sub" style="margin:0 0 10px">Tăng ca là giờ làm thêm ngoài giờ của ca. Chỉ tính tiền cho ngày nhân viên có chấm công vào ca. Đăng ký lại cùng một ngày thì thay số giờ cũ.</p>
+          <div class="table-scroll"><table><thead><tr><th>Ngày</th><th>Mã</th><th>Họ tên</th><th class="num">Số giờ</th><th class="num">Hệ số</th><th>Lý do</th><th>Tình trạng</th><th></th></tr></thead><tbody id="ot-body"></tbody></table></div></div>
       </section>
 
       <!-- RA VÀO -->
@@ -581,8 +585,8 @@
   <div class="toolbar" style="margin-top:16px"><span class="spacer"></span><button class="btn" onclick="this.closest('dialog').close()">Huỷ</button><button class="btn primary" id="zone-save">Lưu</button></div>
 </dialog>
 <div class="toast" id="toast"></div>
-<script src="js/utils.js?v=20261229c"></script>
-<script src="js/kiosk_guide.js?v=20261229c"></script>
-<script src="js/app.js?v=20261229c"></script>
+<script src="js/utils.js?v=20261230b"></script>
+<script src="js/kiosk_guide.js?v=20261230b"></script>
+<script src="js/app.js?v=20261230b"></script>
 </body>
 </html>

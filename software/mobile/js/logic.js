@@ -148,6 +148,7 @@
       ["Nghỉ không lương", `${p.unpaid_leave} ngày`],
       ["Vắng không phép", `${p.absent} ngày`],
       ["Phụ cấp", formatMoney(p.allowance)],
+      ...(p.overtime_hours ? [[`Tăng ca ${p.overtime_hours} giờ`, formatMoney(p.overtime_pay)]] : []),
       [`Trừ đi muộn ${p.late_minutes} phút`, formatMoney(-p.late_penalty)],
       ["Thực lĩnh", formatMoney(p.net_salary)],
     ];

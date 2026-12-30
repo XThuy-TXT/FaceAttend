@@ -80,7 +80,9 @@ def test_manager_cannot_use_admin_functions(client, org):
              ("POST", "/api/employees"), ("PUT", f"/api/employees/{e}"), ("DELETE", f"/api/employees/{e}"),
              ("PUT", f"/api/employees/{e}/role"), ("PUT", f"/api/employees/{e}/pin"), ("DELETE", f"/api/employees/{e}/faces"),
              ("PUT", "/api/attendance/adjust"), ("POST", "/api/leaves/manual"), ("DELETE", "/api/leaves/1"),
-             ("POST", "/api/shifts"), ("PUT", "/api/schedule/override"), ("POST", "/api/access/open")]
+             ("POST", "/api/shifts"), ("PUT", "/api/schedule/override"), ("POST", "/api/access/open"),
+             ("GET", "/api/overtime"), ("POST", "/api/overtime"), ("DELETE", "/api/overtime/1/2026-12-01"),
+             ("GET", "/api/late-penalty"), ("PUT", "/api/late-penalty")]
     for method, path in calls:
         assert client.request(method, path, headers=h, json={}).status_code == 403, (method, path)
     r = client.post("/api/recognize?device_id=esp32cam-01", headers=h, files={"image": ("a.jpg", b"x", "image/jpeg")})

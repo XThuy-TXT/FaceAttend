@@ -100,6 +100,8 @@ test("payslipRows: định dạng tiền, dòng cuối là thực lĩnh", () => 
     absent: 1, allowance: 1000000, late_minutes: 20, late_penalty: 20000, net_salary: 5763000 });
   assert.deepEqual(r[r.length - 1], ["Thực lĩnh", "5.763.000 ₫"]);
   assert.deepEqual(r[7], ["Trừ đi muộn 20 phút", "-20.000 ₫"]);
+  assert.ok(!r.some(([k]) => k.startsWith("Tăng ca")));
+  assert.deepEqual(L.payslipRows({ overtime_hours: 2.5, overtime_pay: 450000 })[7], ["Tăng ca 2.5 giờ", "450.000 ₫"]);
   assert.equal(L.formatMoney(-0), "0 ₫");
 });
 

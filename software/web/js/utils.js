@@ -201,10 +201,11 @@
   }
   /* Cộng dồn các dòng bảng lương đang hiển thị (cho thẻ số liệu và dòng tổng). */
   function payrollTotals(rows) {
-    const t = { net: 0, allowance: 0, penalty: 0, missing: 0 };
+    const t = { net: 0, allowance: 0, overtime: 0, penalty: 0, missing: 0 };
     for (const r of rows) {
       t.net += +r.net_salary || 0;
       t.allowance += +r.allowance || 0;
+      t.overtime += +r.overtime_pay || 0;
       t.penalty += +r.late_penalty || 0;
       if (!(+r.base_salary > 0)) t.missing++;
     }

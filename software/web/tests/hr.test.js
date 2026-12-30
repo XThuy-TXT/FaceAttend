@@ -29,11 +29,11 @@ test("chuẩn hoá UID thẻ RFID giống server", () => {
 
 test("cộng dồn bảng lương", () => {
   const rows = [
-    { net_salary: 5763000, allowance: 1000000, late_penalty: 20000, base_salary: 22000000 },
+    { net_salary: 5763000, allowance: 1000000, overtime_pay: 300000, late_penalty: 20000, base_salary: 22000000 },
     { net_salary: 0, allowance: 0, late_penalty: 0, base_salary: 0 },
   ];
-  assert.deepStrictEqual(U.payrollTotals(rows), { net: 5763000, allowance: 1000000, penalty: 20000, missing: 1 });
-  assert.deepStrictEqual(U.payrollTotals([]), { net: 0, allowance: 0, penalty: 0, missing: 0 });
+  assert.deepStrictEqual(U.payrollTotals(rows), { net: 5763000, allowance: 1000000, overtime: 300000, penalty: 20000, missing: 1 });
+  assert.deepStrictEqual(U.payrollTotals([]), { net: 0, allowance: 0, overtime: 0, penalty: 0, missing: 0 });
 });
 
 test("kiểm tra lương và phụ cấp", () => {

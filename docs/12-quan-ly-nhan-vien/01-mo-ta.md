@@ -45,8 +45,8 @@ Tài khoản tạo tự động: `admin / admin123` ở lần chạy đầu; m�
 4. **Sự cố:** Cửa bị mở khi chưa ai quẹt thẻ. Server ghi `FORCED`, đèn đỏ và còi ở trạm bật, ThingsBoard nhận cảnh báo `door_forced`.
 
 ## Ngoài phạm vi (ghi rõ để người sau không hiểu nhầm)
-- Bảng lương **minh hoạ cho đề tài**: chưa trừ BHXH/BHYT/BHTN, thuế TNCN, chưa có tăng ca. Công thức ở tài liệu thiết kế, sửa trong `server/app/hr.py`.
-- Đi làm ngày lễ, cuối tuần (khi được xếp ca) tính thêm một công, chưa nhân hệ số 200% hay 300%.
+- Bảng lương **minh hoạ cho đề tài**: chưa trừ BHXH/BHYT/BHTN, thuế TNCN. Công thức ở tài liệu thiết kế, sửa trong `server/app/hr.py`.
+- Đi làm ngày lễ, cuối tuần (khi được xếp ca) tính thêm một công, chưa nhân hệ số. Giờ làm thêm đăng ký ở mục Tăng ca mới được nhân 150%, 200% hoặc 300%.
 
 ## Ảnh màn hình
 | Màn hình | Ảnh |

@@ -19,7 +19,7 @@
 |---|---|---|
 | `FA_SECRET` | tự sinh `server/data/secret.key` | Khoá ký token. Đổi khoá thì mọi người phải đăng nhập lại |
 | `FA_ADMIN_PASSWORD` | `admin123` | Mật khẩu admin tạo ở lần chạy đầu |
-| `FA_LATE_PENALTY` | `1000` | Tiền phạt mỗi phút đi muộn (đồng) |
+| `FA_LATE_PENALTY` | `1000` | Tiền phạt mỗi phút đi muộn (đồng), khi chưa sửa mức phạt trên Website |
 
 > `secret.key` và `faceattend.db` nằm trong `.gitignore`, **không** đưa lên GitHub.
 
